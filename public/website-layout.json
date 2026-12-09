@@ -13,9 +13,9 @@
           "kind": "text",
           "default": {
             "id": "1695a092b430d02f",
-            "title": "Local action.\nReal community.",
-            "subtitle": "BRENTWOOD, CALIFORNIA",
-            "body": "We bring people together through civic education, direct action, creativity, and music.",
+            "title": "Community engagement.\nHard rock spirit.",
+            "subtitle": "501(C)(3) NONPROFIT · BRENTWOOD, CALIFORNIA",
+            "body": "We bring people together through civic education, direct action, creativity, and music across Contra Costa County.",
             "link": "",
             "image": "",
             "date": "",
@@ -64,56 +64,6 @@
           "kind": "collection"
         },
         {
-          "key": "af11e64b3dd4935c",
-          "section": "pages",
-          "label": "Core values introduction",
-          "kind": "text",
-          "default": {
-            "id": "af11e64b3dd4935c",
-            "title": "Community work\nwith some volume.",
-            "subtitle": "WHAT WE DO",
-            "body": "Education, outreach, and places where people can connect and take action.",
-            "link": "",
-            "image": "/assets/core-values.webp",
-            "date": "",
-            "visible": true,
-            "order": 0
-          },
-          "fields": [
-            {
-              "name": "title",
-              "label": "Heading",
-              "type": "textarea"
-            },
-            {
-              "name": "subtitle",
-              "label": "Small heading",
-              "type": "text"
-            },
-            {
-              "name": "body",
-              "label": "Introduction",
-              "type": "textarea"
-            },
-            {
-              "name": "image",
-              "label": "Core values artwork",
-              "type": "image"
-            }
-          ],
-          "binding": {
-            "id": "af11e64b3dd4935c",
-            "file": "index.html",
-            "selector": ".home-values",
-            "fields": {
-              "title": ".values-intro h2",
-              "subtitle": ".values-intro .eyebrow",
-              "body": ".values-intro > p:not(.eyebrow)",
-              "image": ".artwork-wrap img"
-            }
-          }
-        },
-        {
           "key": "398f55b15f08fd69",
           "section": "pages",
           "label": "Community section introduction",
@@ -151,7 +101,7 @@
             "file": "index.html",
             "selector": "#community .section-heading",
             "fields": {
-              "title": "h1",
+              "title": "h2",
               "subtitle": ".eyebrow",
               "body": ":scope > p"
             }
@@ -199,6 +149,50 @@
             "fields": {
               "title": "h2",
               "subtitle": ".eyebrow"
+            }
+          }
+        },
+        {
+          "key": "af11e64b3dd4935c",
+          "section": "pages",
+          "label": "What we do introduction",
+          "kind": "text",
+          "default": {
+            "id": "af11e64b3dd4935c",
+            "title": "Good work\nWith some volume.",
+            "subtitle": "WHAT WE DO",
+            "body": "Education, outreach, and in-person events where people connect and take action across Contra Costa County, with online civic resources available nationwide.",
+            "link": "",
+            "image": "",
+            "date": "",
+            "visible": true,
+            "order": 0
+          },
+          "fields": [
+            {
+              "name": "title",
+              "label": "Heading",
+              "type": "textarea"
+            },
+            {
+              "name": "subtitle",
+              "label": "Small heading",
+              "type": "text"
+            },
+            {
+              "name": "body",
+              "label": "Introduction",
+              "type": "textarea"
+            }
+          ],
+          "binding": {
+            "id": "af11e64b3dd4935c",
+            "file": "index.html",
+            "selector": ".home-values",
+            "fields": {
+              "title": ".values-intro h2",
+              "subtitle": ".values-intro .eyebrow",
+              "body": ".values-intro > p:not(.eyebrow)"
             }
           }
         },
@@ -463,18 +457,6 @@
             }
           ],
           "binding": null
-        }
-      ]
-    },
-    {
-      "file": "programs.html",
-      "title": "Programs",
-      "blocks": [
-        {
-          "key": "programs-programs.html",
-          "section": "programs",
-          "label": "Program pages",
-          "kind": "collection"
         }
       ]
     },
@@ -1144,6 +1126,62 @@
           "key": "supporters-community-supporters.html",
           "section": "supporters",
           "label": "Community partner logos",
+          "kind": "collection"
+        }
+      ]
+    },
+    {
+      "file": "resources.html",
+      "title": "Resources",
+      "blocks": [
+        {
+          "key": "ccac16a475dc1dda",
+          "section": "pages",
+          "label": "Resources page introduction",
+          "kind": "text",
+          "default": {
+            "id": "ccac16a475dc1dda",
+            "title": "Resources\nfor action.",
+            "subtitle": "KNOW MORE. DO MORE.",
+            "body": "Practical information for protecting your rights, participating in democracy, making music, and understanding the policies shaping our communities.",
+            "link": "",
+            "image": "",
+            "date": "",
+            "visible": true,
+            "order": 0
+          },
+          "fields": [
+            {
+              "name": "title",
+              "label": "Main heading",
+              "type": "textarea"
+            },
+            {
+              "name": "subtitle",
+              "label": "Small heading",
+              "type": "text"
+            },
+            {
+              "name": "body",
+              "label": "Introduction",
+              "type": "textarea"
+            }
+          ],
+          "binding": {
+            "id": "ccac16a475dc1dda",
+            "file": "resources.html",
+            "selector": ".resources-heading",
+            "fields": {
+              "title": "h1",
+              "subtitle": ".eyebrow",
+              "body": ":scope > p:not(.eyebrow)"
+            }
+          }
+        },
+        {
+          "key": "resources-resources.html",
+          "section": "resources",
+          "label": "Resource articles",
           "kind": "collection"
         }
       ]
