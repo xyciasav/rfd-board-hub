@@ -1155,7 +1155,7 @@
             "id": "ccac16a475dc1dda",
             "title": "Resources\nfor action.",
             "subtitle": "KNOW MORE. DO MORE.",
-            "body": "Practical information for protecting your rights, participating in democracy, making music, and understanding the policies shaping our communities.",
+            "body": "Practical information for protecting your rights, participating in democracy, and understanding the policies shaping our communities.",
             "link": "",
             "image": "",
             "date": "",
@@ -1193,7 +1193,7 @@
         {
           "key": "resources-resources.html",
           "section": "resources",
-          "label": "Resource articles",
+          "label": "Resource articles — edit a hidden starter or add your own",
           "kind": "collection"
         }
       ]
