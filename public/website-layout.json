@@ -1193,7 +1193,13 @@
         {
           "key": "resources-resources.html",
           "section": "resources",
-          "label": "Resource articles — edit a hidden starter or add your own",
+          "label": "Campaign and resource landing pages",
+          "kind": "collection"
+        },
+        {
+          "key": "resourceArticles-resources.html",
+          "section": "resourceArticles",
+          "label": "Dated campaign articles and updates",
           "kind": "collection"
         }
       ]
