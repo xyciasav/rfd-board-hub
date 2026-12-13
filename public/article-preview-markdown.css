@@ -1,0 +1,10 @@
+.wpe-article-preview blockquote{margin:28px 0;padding:22px 24px;border-left:6px solid #e51d2a;background:#fff3f3;border-radius:0 10px 10px 0;box-shadow:0 8px 24px #2200060d}
+.wpe-article-preview blockquote p{margin:0}
+.wpe-article-preview blockquote p+p{margin-top:10px}
+.wpe-markdown-table{max-width:100%;margin:28px 0;overflow-x:auto;border:1px solid #d5d5dc;border-radius:10px;background:#fff}
+.wpe-markdown-table table{width:100%;border-collapse:collapse}
+.wpe-markdown-table th,.wpe-markdown-table td{padding:13px 15px;text-align:left;vertical-align:top;border-bottom:1px solid #e1e1e6}
+.wpe-markdown-table th{background:#17171d;color:#fff;font-size:.85rem}
+.wpe-markdown-table tbody tr:last-child td{border-bottom:0}
+.wpe-markdown-table tbody tr:nth-child(even){background:#f5f5f7}
+.wpe-article-preview article hr{margin:36px 0;border:0;border-top:2px solid #d4d4da}
