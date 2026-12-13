@@ -12,7 +12,10 @@ test('campaign articles can be previewed from the private draft without publishi
  assert.match(script,/wpe-markdown-table/);
  assert.match(script,/<blockquote>/);
  assert.match(script,/contentURL/);
+ assert.match(script,/png\|jpe\?g\|webp\|gif\|svg/);
+ assert.match(script,/Image file is not available/);
  assert.match(styles,/\.wpe-article-preview/);
  assert.match(markdownStyles,/\.wpe-markdown-table/);
  assert.match(markdownStyles,/blockquote/);
+ assert.match(markdownStyles,/\.wpe-missing-image/);
 });
