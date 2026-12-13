@@ -18,4 +18,7 @@ test('campaign articles can be previewed from the private draft without publishi
  assert.match(markdownStyles,/\.wpe-markdown-table/);
  assert.match(markdownStyles,/blockquote/);
  assert.match(markdownStyles,/\.wpe-missing-image/);
+ assert.match(markdownStyles,/box-shadow/);
+ assert.match(markdownStyles,/translateY\(-5px\)/);
+ assert.match(markdownStyles,/prefers-reduced-motion/);
 });

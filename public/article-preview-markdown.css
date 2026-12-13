@@ -11,3 +11,6 @@
 .wpe-missing-image{display:grid;gap:5px;margin:24px 0;padding:18px 20px;border:2px dashed #d29300;border-radius:10px;background:#fff8df;color:#533900}
 .wpe-missing-image span{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.8rem;overflow-wrap:anywhere}
 .wpe-missing-image small{color:#705b25}
+.wpe-article-preview article img,.wpe-article-preview .wpe-article-cover{border:1px solid #c9c9d1;background:#fff;box-shadow:0 14px 34px #17171d2e,0 3px 8px #17171d1f;transition:transform .22s ease,box-shadow .22s ease}
+@media(hover:hover){.wpe-article-preview article img:hover,.wpe-article-preview .wpe-article-cover:hover{transform:translateY(-5px) scale(1.012);box-shadow:0 22px 48px #17171d38,0 7px 16px #17171d24}}
+@media(prefers-reduced-motion:reduce){.wpe-article-preview article img,.wpe-article-preview .wpe-article-cover{transition:none}.wpe-article-preview article img:hover,.wpe-article-preview .wpe-article-cover:hover{transform:none}}
