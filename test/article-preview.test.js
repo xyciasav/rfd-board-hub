@@ -14,7 +14,13 @@ test('campaign articles can be previewed from the private draft without publishi
  assert.match(script,/contentURL/);
  assert.match(script,/png\|jpe\?g\|webp\|gif\|svg/);
  assert.match(script,/Image file is not available/);
+ assert.match(script,/Article pictures/);
+ assert.match(script,/data-image-library/);
+ assert.match(script,/Insert here/);
+ assert.match(script,/api\('\/api\/website-content\/assets'\)/);
  assert.match(styles,/\.wpe-article-preview/);
+ assert.match(styles,/\.wpe-image-grid/);
+ assert.match(styles,/\.wpe-image-card/);
  assert.match(markdownStyles,/\.wpe-markdown-table/);
  assert.match(markdownStyles,/blockquote/);
  assert.match(markdownStyles,/\.wpe-missing-image/);
