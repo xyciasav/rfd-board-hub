@@ -21,10 +21,14 @@ test('campaign articles can be previewed from the private draft without publishi
  assert.match(script,/Every week/);
  assert.match(script,/Every month/);
  assert.match(script,/recurrenceWeekday/);
+ assert.match(script,/wpe-past-events/);
+ assert.match(script,/Past events/);
+ assert.match(script,/recurrenceUntil<today/);
  assert.match(script,/api\('\/api\/website-content\/assets'\)/);
  assert.match(styles,/\.wpe-article-preview/);
  assert.match(styles,/\.wpe-image-grid/);
  assert.match(styles,/\.wpe-image-card/);
+ assert.match(styles,/\.wpe-past-events/);
  assert.match(markdownStyles,/\.wpe-markdown-table/);
  assert.match(markdownStyles,/blockquote/);
  assert.match(markdownStyles,/\.wpe-missing-image/);
