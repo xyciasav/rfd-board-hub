@@ -32,3 +32,9 @@ test('campaign articles can be previewed from the private draft without publishi
  assert.match(markdownStyles,/translateY\(-5px\)/);
  assert.match(markdownStyles,/prefers-reduced-motion/);
 });
+
+test('website editor no longer exposes the retired Google Calendar embed',async()=>{
+ const layout=JSON.parse(await readFile(new URL('../public/website-layout.json',import.meta.url),'utf8'));
+ assert.equal(layout.pages.flatMap(page=>page.blocks).some(block=>block.kind==='calendar'),false);
+ assert.doesNotMatch(JSON.stringify(layout),/google\.com\/calendar|Google Calendar/i);
+});

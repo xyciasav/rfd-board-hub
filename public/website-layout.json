@@ -427,36 +427,6 @@
           "section": "events",
           "label": "Event listings",
           "kind": "collection"
-        },
-        {
-          "key": "2b5c98e5d1eb2330",
-          "section": "pages",
-          "label": "Google Calendar",
-          "kind": "calendar",
-          "default": {
-            "id": "2b5c98e5d1eb2330",
-            "title": "Rage for Democracy Events calendar",
-            "subtitle": "",
-            "body": "",
-            "link": "https://www.google.com/calendar/embed?src=c_90605352a481873281c58c8186a7a03f4739a550dbe644850b71acb3eaa03a7f%40group.calendar.google.com&ctz=America%2FLos_Angeles",
-            "image": "",
-            "date": "",
-            "visible": true,
-            "order": 0
-          },
-          "fields": [
-            {
-              "name": "title",
-              "label": "Accessible calendar title",
-              "type": "text"
-            },
-            {
-              "name": "link",
-              "label": "Google Calendar embed URL",
-              "type": "url"
-            }
-          ],
-          "binding": null
         }
       ]
     },
