@@ -20,12 +20,15 @@ test('campaign articles can be previewed from the private draft without publishi
  assert.match(script,/Repeating schedule/);
  assert.match(script,/Every week/);
  assert.match(script,/Every month/);
+ assert.match(script,/>Featured<\/option>/);
  assert.match(script,/recurrenceWeekday/);
  assert.match(script,/wpe-past-events/);
  assert.match(script,/Past events/);
  assert.match(script,/recurrenceUntil<today/);
  assert.match(script,/api\('\/api\/website-content\/assets'\)/);
  assert.match(styles,/\.wpe-article-preview/);
+ assert.match(styles,/\.wpe-article-preview\[open\]\{display:flex;flex-direction:column/);
+ assert.match(styles,/overflow-y:auto/);
  assert.match(styles,/\.wpe-image-grid/);
  assert.match(styles,/\.wpe-image-card/);
  assert.match(styles,/\.wpe-past-events/);
@@ -35,6 +38,12 @@ test('campaign articles can be previewed from the private draft without publishi
  assert.match(markdownStyles,/box-shadow/);
  assert.match(markdownStyles,/translateY\(-5px\)/);
  assert.match(markdownStyles,/prefers-reduced-motion/);
+});
+
+test('article bodies are preserved well beyond the old preview cutoff',async()=>{
+ const source=await readFile(new URL('../website-content.js',import.meta.url),'utf8');
+ assert.match(source,/body:clean\(value\.body\)\.slice\(0,250000\)/);
+ assert.doesNotMatch(source,/body:clean\(value\.body\)\.slice\(0,30000\)/);
 });
 
 test('website editor no longer exposes the retired Google Calendar embed',async()=>{
