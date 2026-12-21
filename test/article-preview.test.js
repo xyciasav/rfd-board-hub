@@ -20,7 +20,8 @@ test('campaign articles can be previewed from the private draft without publishi
  assert.match(script,/Repeating schedule/);
  assert.match(script,/Every week/);
  assert.match(script,/Every month/);
- assert.match(script,/Also show this resource in Featured/);
+ assert.match(script,/Also show this article in Featured/);
+ assert.doesNotMatch(script,/Also show this resource in Featured/);
  assert.match(script,/recurrenceWeekday/);
  assert.match(script,/wpe-past-events/);
  assert.match(script,/Past events/);
