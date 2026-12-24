@@ -36,9 +36,25 @@ $('#settings').onclick=async()=>{const {integrations:i}=await api('/api/integrat
 $('#settings-form').addEventListener('submit',async e=>{e.preventDefault();if(e.submitter?.value==='cancel')return $('#settings-modal').close();const f=e.currentTarget.elements,payload={integrations:{kaneo:{url:f.kaneoUrl.value,token:f.kaneoToken.value,project:f.kaneoProject.value},eventbrite:{eventId:f.eventbriteEventId.value,token:f.eventbriteToken.value},buffer:{token:f.bufferToken.value,facebookChannel:f.facebookChannel.value,instagramChannel:f.instagramChannel.value}}};try{await api('/api/integrations',{method:'PUT',body:JSON.stringify(payload)});$('#settings-modal').close();await loadHome()}catch(x){$('#settings-error').textContent=x.message}});
 async function loadHome(){
  const d=await api('/api/dashboard');
- $('#summary').innerHTML=metric('Cash balance',money(d.finance.balance))+metric('In-kind support',money(d.finance.inKind||0))+metric('Newsletter drafts',d.newsletters.active);
+ const home=$('#page-home'),header=home.querySelector('.overview-header'),greeting=header.querySelector('h2');
+ greeting.textContent=`Welcome back, ${state.session?.name?.trim().split(/\s+/)[0]||'board member'}.`;
+ if(!header.querySelector('.overview-date')){
+  const day=document.createElement('p');day.className='overview-date';
+  day.textContent=new Intl.DateTimeFormat(undefined,{dateStyle:'full',timeZone:'America/Los_Angeles'}).format(new Date());
+  greeting.after(day);
+ }
+ const theme=$('#overview-theme');
+ const themeKey='rfd.overview.theme.'+(state.session?.preferenceKey||'');
+ let light=false;
+ try{light=localStorage.getItem(themeKey)==='light';}catch{}
+ const applyTheme=()=>{home.dataset.theme=light?'light':'dark';theme.textContent=light?'Dark mode':'Light mode';};
+ theme.onclick=()=>{light=!light;applyTheme();try{localStorage.setItem(themeKey,home.dataset.theme);}catch{}};
+ applyTheme();
+ const summary=$('#summary'),projectList=$('#overview-projects');
+ summary.replaceChildren();
+ projectList.textContent='Loading projects…';
  $('#attention').innerHTML=(d.upcoming||[]).map(item=>`<div class="attention-row"><b>${esc(item.title)}</b> · ${date(item.date.slice(0,10))}</div>`).join('')||'<p class="muted">No upcoming published events.</p>';
- $('#activity').innerHTML=d.activity.map(item=>`<div class="row"><b>${esc(item.user)}</b> ${esc(item.action)}<br><span class="muted">${esc(item.label)}</span></div>`).join('')||'<p class="muted">No recent activity.</p>';
+ $('#activity').innerHTML=d.activity.filter(item=>item.action!=='integrations.update').map(item=>`<div class="row"><b>${esc(item.user)}</b> · ${esc(item.action.replace(/[._-]/g,' '))}<br><span class="muted">${esc(item.label)}</span></div>`).join('')||'<p class="muted">No recent activity.</p>';
  const links=$('#overview-links');
  const quickLink=(label,value)=>{
   try{const url=new URL(value);if(!['http:','https:'].includes(url.protocol)||url.username||url.password)return;const link=document.createElement('a');link.className='secondary ui-button';link.href=url.href;link.target='_blank';link.rel='noopener noreferrer';link.textContent=label;links.append(link);}catch{}
@@ -57,6 +73,7 @@ async function loadHome(){
   const options=(values)=>[...new Set(values)].sort().map(value=>`<option value="${esc(value)}">${esc(value)}</option>`).join('');
   const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Los_Angeles'}).format(new Date());
   const overdue=task=>Boolean(task.due_date&&task.due_date.slice(0,10)<today);
+  const waiting=task=>/waiting[\s_-]+(on[\s_-]+|for[\s_-]+)?response/i.test(task.status||'');
   host.innerHTML=`<div class="overview-filters"><label>Search tasks<input type="search" placeholder="Title, project, or owner"></label><label>Project<select><option value="">All projects</option>${options(tasks.map(task=>task.project))}</select></label><label>Assignee<select><option value="">All assignees</option>${options(tasks.flatMap(task=>task.owners.length?task.owners:['Unassigned']))}</select></label><label>Due<select><option value="">Any date</option><option value="overdue">Overdue</option><option value="undated">No due date</option></select></label></div><p class="overview-count muted" role="status"></p><div class="overview-task-list"></div>`;
   const [search,project,owner,due]=host.querySelectorAll('input,select');
   const preferenceKey='rfd.overview.kaneo.'+(state.session?.preferenceKey||'');
@@ -81,20 +98,44 @@ async function loadHome(){
   function renderTasks(){
    const list=host.querySelector('.overview-task-list');
    const count=host.querySelector('.overview-count');
+   const scope=view.value==='mine'?tasks.filter(task=>task.ownerIds?.includes(account.value)):tasks;
+   summary.querySelector('[data-count="mine"] strong').textContent=account.value?tasks.filter(task=>task.ownerIds?.includes(account.value)).length:'—';
+   summary.querySelector('[data-count="overdue"] strong').textContent=scope.filter(overdue).length;
+   summary.querySelector('[data-count="waiting"] strong').textContent=scope.filter(waiting).length;
    if(view.value==='mine'&&!account.value){
     count.textContent=choices.length?'Select your Kaneo account to see your assigned tasks.':'No assigned Kaneo accounts were found. Use All Tasks to see the workspace.';
     list.replaceChildren();
     return;
    }
-   const scope=view.value==='mine'?tasks.filter(task=>task.ownerIds?.includes(account.value)):tasks;
    const query=search.value.trim().toLowerCase();
-   const visible=scope.filter(task=>[task.title,task.project,...task.owners].join(' ').toLowerCase().includes(query)&&(!project.value||project.value===task.project)&&(!owner.value||(task.owners.length?task.owners:['Unassigned']).includes(owner.value))&&(!due.value||(due.value==='overdue'?overdue(task):!task.due_date)));
+   const visible=scope.filter(task=>[task.title,task.project,...task.owners].join(' ').toLowerCase().includes(query)&&(!project.value||project.value===task.project)&&(!owner.value||(task.owners.length?task.owners:['Unassigned']).includes(owner.value))&&(!due.value||(due.value==='overdue'?overdue(task):due.value==='waiting'?waiting(task):!task.due_date)));
    host.querySelector('.overview-count').textContent=`${visible.length} of ${scope.length} open tasks · ${scope.filter(overdue).length} overdue`;
    host.querySelector('.overview-task-list').innerHTML=visible.map(task=>`<a class="overview-task" href="${esc(task.link)}" target="_blank" rel="noopener noreferrer"><div><strong>${esc(task.title)}</strong><small>${esc(task.project)}</small></div><span class="overview-chip">${esc(task.status.replaceAll('-',' '))}</span><span>${esc(task.owners.join(', ')||'Unassigned')}</span><span class="${overdue(task)?'overview-overdue':''}">${task.due_date?esc(date(task.due_date.slice(0,10))):'No due date'}</span></a>`).join('')||'<p class="muted">No tasks in this view match these filters.</p>';
   }
   for(const control of [search,project,owner,due])control.addEventListener('input',renderTasks);
+  due.add(new Option('Waiting on response','waiting'));
+  const focusTasks=()=>{view.focus({preventScroll:true});host.scrollIntoView({block:'start'});};
+  summary.innerHTML=[['mine','My open tasks','—'],['all','All open tasks',tasks.length],['overdue','Overdue','—'],['waiting','Waiting on response','—']].map(([key,label,count])=>`<button type="button" class="overview-stat" data-count="${key}"><span>${label}</span><strong>${count}</strong></button>`).join('');
+  for(const button of summary.querySelectorAll('button'))button.onclick=()=>{
+   const key=button.dataset.count;
+   search.value=project.value=owner.value='';
+   due.value=['waiting','overdue'].includes(key)?key:'';
+   if(key==='all'||key==='mine'){view.value=key;view.dispatchEvent(new Event('change'));}
+   else renderTasks();
+   focusTasks();
+  };
+  projectList.innerHTML=projects.map((entry,index)=>{
+   const next=entry.tasks.map(task=>task.due_date?.slice(0,10)).filter(value=>value&&value>=today).sort()[0];
+   return `<div class="overview-project"><button type="button" data-project-index="${index}"><strong>${esc(entry.title)}</strong><small>${entry.tasks.length} open · ${entry.tasks.filter(overdue).length} overdue${next?' · Next '+esc(date(next)):''}</small></button><a href="${esc(entry.url)}" target="_blank" rel="noopener noreferrer">Kaneo</a></div>`;
+  }).join('')||'<p class="muted">No active projects.</p>';
+  for(const button of projectList.querySelectorAll('button'))button.onclick=()=>{
+   const title=projects[Number(button.dataset.projectIndex)].title;
+   if(!Array.from(project.options).some(option=>option.value===title))project.add(new Option(title,title));
+   search.value=owner.value=due.value='';project.value=title;view.value='all';
+   view.dispatchEvent(new Event('change'));focusTasks();
+  };
   renderTasks();
- }catch(error){host.textContent=error.message;}
+ }catch(error){host.textContent=error.message;projectList.textContent='Projects unavailable.';}
 }
 const metric=(label,value)=>`<div class="metric"><span>${label}</span><b>${value}</b></div>`;
 const transactionFees=item=>Array.isArray(item.fees)?item.fees.filter(x=>Number(x.amount)>0):(Number(item.processingFee)>0?[{provider:item.processor||'Other',type:'Processing fee',amount:Number(item.processingFee)}]:[]),feeTotal=item=>transactionFees(item).reduce((sum,x)=>sum+Number(x.amount||0),0);

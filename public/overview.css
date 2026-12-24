@@ -1,7 +1,24 @@
 #page-home .overview-header { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:16px; margin-bottom:18px; }
 .overview-header h2 { margin:0; font-size:clamp(1.5rem,3vw,2.2rem); }
 #overview-links { display:flex; flex-wrap:wrap; gap:8px; }
-#page-home #summary { grid-template-columns:repeat(3,minmax(0,1fr)); }
+#page-home #summary { grid-template-columns:repeat(4,minmax(0,1fr)); }
+.overview-date { margin:5px 0 0; color:var(--overview-muted,#62616b); }
+.overview-stat { display:grid; text-align:left; gap:8px; background:var(--overview-panel,#fff); color:inherit; border:1px solid var(--overview-border,#ddd); border-top:3px solid #dc2626; padding:16px; border-radius:12px; }
+.overview-stat strong { font-size:1.8rem; line-height:1; }
+.overview-stat:hover,.overview-stat:focus-visible { background:var(--overview-hover,#f4f3f7); }
+.overview-project { display:flex; align-items:center; justify-content:space-between; gap:12px; border-top:1px solid var(--overview-border,#ddd); }
+.overview-project button { text-align:left; padding:10px 0; background:transparent; color:inherit; border:0; box-shadow:none; }
+.overview-project small { display:block; margin-top:4px; color:var(--overview-muted,#62616b); }
+.overview-project a { color:inherit; text-decoration:underline; }
+.overview-filters label[hidden] { display:none; }
+#page-home[data-theme="dark"] { --overview-panel:#242427; --overview-border:#414147; --overview-hover:#34343b; --overview-muted:#c2c2cb; padding:clamp(14px,2vw,28px); border-radius:16px; background:#111214; color:#f4f4f5; color-scheme:dark; }
+#page-home[data-theme="dark"] article { background:var(--overview-panel); color:inherit; border:1px solid var(--overview-border); }
+#page-home[data-theme="dark"] :is(.muted,.overview-task small) { color:var(--overview-muted); }
+#page-home[data-theme="dark"] :is(input,select,.secondary,.overview-chip) { background:#303036; color:#f4f4f5; border-color:var(--overview-border); }
+#page-home[data-theme="dark"] :is(.overview-task,.attention-row,.row) { border-color:var(--overview-border); }
+#page-home[data-theme="dark"] .overview-task:is(:hover,:focus-visible) { background:var(--overview-hover); }
+#page-home[data-theme="dark"] .overview-overdue { color:#ff9090; }
+.overview-bottom { grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr)); }
 .overview-panel { margin-bottom:16px; }
 .overview-filters { display:grid; grid-template-columns:2fr repeat(3,minmax(0,1fr)); gap:12px; margin:16px 0; }
 .overview-filters label { display:grid; gap:6px; min-width:0; font-size:.85rem; }
