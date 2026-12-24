@@ -4,9 +4,9 @@ A private, self-hosted command center for Rage for Democracy board members. The 
 
 Version 1.17 adds a public-site volunteer portal without exposing Board Hub access. Board members publish opportunities and manage rosters from **Volunteers**; volunteers use `/volunteer.html` on the public website with a passwordless Resend sign-in link. Completed shifts can create existing volunteer-hour records automatically. Both stacks must share `WEBSITE_SIGNUP_TOKEN`; set `PUBLIC_WEBSITE_URL` when the site is not `https://ragefordemocracy.com`.
 
-- Night of the Living Loud status pulled directly from Vikunja and Eventbrite
+- Night of the Living Loud status pulled directly from Kaneo and Eventbrite
 - A shared organizational transaction ledger
-- A marketing workspace fed by labeled Vikunja tasks, with a shared print-file library and PDF generation
+- A marketing workspace fed by labeled Kaneo tasks, with a shared print-file library and PDF generation
 - A collaborative Substack desk with topic buckets, rich-text drafts, editorial status, and copy-ready output
 - Buffer performance insights calculated directly in the hub
 - A collaborative Substack issue handoff desk
@@ -40,7 +40,7 @@ The named `rfd-board-hub-data` volume preserves transactions, receipts, newslett
 
 The Portainer stack pins an explicit image tag such as `ghcr.io/xyciasav/rfd-board-hub:0.6.4`, so the deployed version is visible in Portainer. Each release updates this tag in the Git repository. Refresh the existing Git-backed stack with **Re-pull image** enabled; no manual Compose edits or version variables are required. Keep the same Portainer stack and named volume so container replacement continues using the existing board data.
 
-Set `PDF_GENERATOR_URL` to the base URL of the donation-letter generator service to enable the Marketing PDF form. Marketing work is pulled from the `Night of the Living Loud` and `Rage for Democracy` Vikunja projects when a task has a label containing `marketing` or `advertising`.
+Set `PDF_GENERATOR_URL` to the base URL of the donation-letter generator service to enable the Marketing PDF form. Marketing work is pulled from the `Night of the Living Loud` and `Rage for Democracy` Kaneo projects when a task has a label containing `marketing` or `advertising`.
 
 Set `RFD_WRITER_URL` to the OpenAI-compatible Rage assistant API (normally `http://10.0.0.230:8085/v1`) and `RFD_WRITER_MODEL` to `rage-assistant`. The Hub asks that model to turn the form notes into a finished letter before sending it to the PDF renderer. `RFD_WRITER_TOKEN` is optional when the local API has no authentication.
 
@@ -60,7 +60,7 @@ The browser never displays the Keycloak login page. RFD Hub sends the credential
 
 ## Configure integrations
 
-Sign in and select **Settings** beside the account controls. Add the shared Vikunja server/token, Eventbrite credentials, and Buffer API key there. Vikunja project mappings belong to individual event definitions rather than global integration settings, allowing additional event dashboards later. Secrets are stored only in the server data file and are masked whenever settings are returned to the browser.
+In Hub Settings, add the Kaneo server URL, workspace ID, and API token. Use a dedicated board workspace and a key with read access to its projects. Tasks from the configured workspace are visible to signed-in Hub members.
 
 The hub is standalone: it does not call Haven or Social Cockpit. It implements the relevant event aggregation and social-insight calculations itself.
 
