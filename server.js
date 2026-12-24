@@ -14,6 +14,7 @@ const APP_VERSION=process.env.APP_VERSION||'1.22.5',PORT=Number(process.env.PORT
 const sessions=new Map(),pdfJobs=new Map(),maxBody=30_000_000;
 const seed={transactions:[],marketing:[{id:'welcome',title:'Build the fall campaign calendar',owner:'Communications',status:'In progress',due:'',channel:'All channels'}],newsletters:[{id:'first-issue',title:'Next RFD newsletter',status:'Outline',writer:'',due:'',sections:[{id:'opening',title:'Opening note',notes:'Why this moment matters',status:'Drafting'},{id:'action',title:'Action items',notes:'Events, volunteer asks, and links',status:'Needs input'}]}],integrations:{kaneo:{url:'',token:'',project:''},eventbrite:{eventId:'',token:''},buffer:{token:'',facebookChannel:'',instagramChannel:''}},eventMetrics:{sponsorsCommitted:0,revenueCommitted:0},activity:[]};
 let db=await load();
+db.integrations.kaneo={...seed.integrations.kaneo,...db.integrations.kaneo};
 db.integrations.keycloak={url:'',realm:'',clientId:'rfd-board-hub',clientSecret:'',enabled:false,...(db.integrations.keycloak||{})};
 db.integrations.resend={apiKey:'',from:'',...(db.integrations.resend||{})};
 db.integrations.donations={oneTimeUrl:'',recurringUrl:'',...(db.integrations.donations||{})};
