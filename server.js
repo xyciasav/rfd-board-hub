@@ -64,12 +64,23 @@ async function kaneoProjects(){
  const projects=await request('/project'+query);
  if(!Array.isArray(projects))throw Error('Kaneo returned an unexpected project list.');
  return Promise.all(projects.map(async project=>{
-  const board=await request('/project/'+encodeURIComponent(project.id)+query);
-  if(!Array.isArray(board?.columns))throw Error('Kaneo returned a project without board columns.');
   const tasks=new Map();
+  const path='/task/tasks/'+encodeURIComponent(project.id);
+  let pages=1;
+  for(let page=1;page<=pages;page++){
+   let relatedPages=1;
+   for(let relatedPage=1;relatedPage<=relatedPages;relatedPage++){
+    const response=await request(path+'?limit=100&page='+page+'&relatedPage='+relatedPage);
+    const board=response.data??response;
+    if(!Array.isArray(board?.columns))throw Error('Kaneo returned an unexpected task board.');
+    pages=Number(response.totalPages??response.pagination?.totalPages)||1;
+    relatedPages=Number(response.pagination?.relatedTotalPages)||1;
   for(const column of [...board.columns,{tasks:board.plannedTasks||[]}])for(const task of column.tasks||[]){
    const status=task.status||column.name||'Planned';
-   tasks.set(task.id,{id:task.id,title:task.title,status,done:/^(done|completed|cancelled|canceled)$/i.test(status),due_date:task.dueDate,priority:({urgent:5,high:4,medium:3,low:2})[task.priority]||0,assignees:task.assignee?[task.assignee]:[],labels:(task.labels||[]).map(label=>({title:label.name||label.title||''}))});
+    const labels=new Set([...(tasks.get(task.id)?.labels||[]).map(label=>label.title),...(task.labels||[]).map(label=>label.name||label.title).filter(Boolean)]);
+    tasks.set(task.id,{id:task.id,title:task.title,status,done:column.isFinal===true||/^(done|completed|cancelled|canceled)$/i.test(status),due_date:task.dueDate,priority:({urgent:5,high:4,medium:3,low:2})[task.priority]||0,assignees:task.assignee?[task.assignee]:[],labels:[...labels].map(title=>({title}))});
+  }
+   }
   }
   return {id:project.id,title:project.name,tasks:[...tasks.values()],url:base.href.slice(0,-4)};
  }));
