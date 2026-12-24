@@ -52,19 +52,27 @@ async function kaneoProjects(){
  if(!url||!token||!workspace)throw Error('Configure the Kaneo URL, workspace ID, and API token in Settings.');
  const base=new URL(apiBase(url));
  if(!['http:','https:'].includes(base.protocol)||base.username||base.password)throw Error('Invalid Kaneo URL.');
- const request=path=>fetchJson(base.href+path,{headers:{Authorization:'Bearer '+token},redirect:'error'},'Kaneo');
+ const request=async path=>{
+  let response;
+  try{response=await fetch(base.href+path,{headers:{Authorization:'Bearer '+token,Accept:'application/json'},redirect:'manual',signal:AbortSignal.timeout(10000)});}
+  catch{throw Error('The Hub could not reach Kaneo or the request timed out.');}
+  if(response.status===401||response.status===403)throw Error('Kaneo denied access. Check that the API key can read this workspace and its projects.');
+  if(!response.ok)throw Error('Kaneo returned HTTP '+response.status+'. Check the server URL and workspace ID.');
+  return response.json().catch(()=>{throw Error('Kaneo returned a page instead of API data. Check the Kaneo server URL.');});
+ };
  const query='?workspaceId='+encodeURIComponent(workspace);
- const projects=await request('/project'+query),result=[];
- for(const project of projects){
+ const projects=await request('/project'+query);
+ if(!Array.isArray(projects))throw Error('Kaneo returned an unexpected project list.');
+ return Promise.all(projects.map(async project=>{
   const board=await request('/project/'+encodeURIComponent(project.id)+query);
+  if(!Array.isArray(board?.columns))throw Error('Kaneo returned a project without board columns.');
   const tasks=new Map();
   for(const column of [...board.columns,{tasks:board.plannedTasks||[]}])for(const task of column.tasks||[]){
    const status=task.status||column.name||'Planned';
    tasks.set(task.id,{id:task.id,title:task.title,status,done:/^(done|completed|cancelled|canceled)$/i.test(status),due_date:task.dueDate,priority:({urgent:5,high:4,medium:3,low:2})[task.priority]||0,assignees:task.assignee?[task.assignee]:[],labels:(task.labels||[]).map(label=>({title:label.name||label.title||''}))});
   }
-  result.push({id:project.id,title:project.name,tasks:[...tasks.values()],url:base.href.slice(0,-4)});
- }
- return result;
+  return {id:project.id,title:project.name,tasks:[...tasks.values()],url:base.href.slice(0,-4)};
+ }));
 }
 async function fetchJson(url,options={},label='Service'){const r=await fetch(url,{...options,signal:AbortSignal.timeout(15000)}),text=await r.text();let data;try{data=JSON.parse(text)}catch{throw Error(`${label} returned invalid data`)}if(!r.ok)throw Error(data.message||data.error_description||data.error||`${label} returned ${r.status}`);return data}
 async function eventbriteSnapshot(){const c=db.integrations.eventbrite;if(!c.eventId||!c.token)throw Error('Configure Eventbrite in Settings');const headers={Authorization:`Bearer ${c.token}`,Accept:'application/json'},base='https://www.eventbriteapi.com/v3',event=await fetchJson(`${base}/events/${encodeURIComponent(c.eventId)}/`,{headers},'Eventbrite'),attendees=[],orders=[];for(let page=1;page<=50;page++){const d=await fetchJson(`${base}/events/${c.eventId}/attendees/?page=${page}`,{headers},'Eventbrite attendees');attendees.push(...(d.attendees||[]));if(!d.pagination?.has_more_items)break}for(let page=1;page<=50;page++){const d=await fetchJson(`${base}/events/${c.eventId}/orders/?page=${page}`,{headers},'Eventbrite orders');orders.push(...(d.orders||[]));if(!d.pagination?.has_more_items)break}const active=attendees.filter(x=>!x.cancelled&&!x.refunded),byTicket={};for(const x of active){const name=x.ticket_class_name||'Other';byTicket[name]=(byTicket[name]||0)+Math.max(1,Number(x.quantity)||1)}return {event:event.name?.text||'Night of the Living Loud',ticketsSold:active.length,checkedIn:active.filter(x=>x.checked_in).length,orders:orders.filter(x=>!x.status||x.status==='placed').length,grossRevenue:active.reduce((s,x)=>s+Number(x.costs?.gross?.value||0),0)/100,currency:event.currency||'USD',capacity:Number(event.capacity||0),byTicket}}
@@ -148,7 +156,7 @@ async function api(req,res,url){
  const grantLetter=url.match(/^\/api\/grants\/([^/]+)\/letters(?:\/([^/]+))?(\/(?:download|view))?$/);if(grantLetter){const grant=db.grants.find(x=>x.id===grantLetter[1]);if(!grant)return json(res,404,{error:'Grant not found'});grant.letters=Array.isArray(grant.letters)?grant.letters:[];if(req.method==='POST'&&!grantLetter[2]){const b=await body(req),mimeType=clean(b.mime).toLowerCase(),allowed={'application/pdf':'.pdf','application/vnd.openxmlformats-officedocument.wordprocessingml.document':'.docx'};if(!allowed[mimeType])return json(res,400,{error:'Letters of intent must be PDF or DOCX'});const bytes=Buffer.from(String(b.data||'').replace(/^data:[^;]+;base64,/,''),'base64');if(!bytes.length||bytes.length>20_000_000)return json(res,400,{error:'Letter must be 20 MB or smaller'});const letter={id:id(),name:clean(b.name).slice(0,180),mime:mimeType,size:bytes.length,uploadedAt:new Date().toISOString(),uploadedBy:user.name};letter.stored=`${grant.id}-${letter.id}${allowed[mimeType]}`;await mkdir(join(DATA,'grant-letters'),{recursive:true});await writeFile(join(DATA,'grant-letters',letter.stored),bytes);grant.letters.unshift(letter);audit(user,'grants.letter',letter.name);await save();return json(res,201,letter)}const letter=grant.letters.find(x=>x.id===grantLetter[2]);if(!letter)return json(res,404,{error:'Letter of intent not found'});if(req.method==='DELETE'){await unlink(join(DATA,'grant-letters',letter.stored)).catch(()=>{});grant.letters=grant.letters.filter(x=>x.id!==letter.id);audit(user,'grants.letter.delete',letter.name);await save();return json(res,200,{ok:true})}if(req.method==='GET'&&grantLetter[3]){const bytes=await readFile(join(DATA,'grant-letters',letter.stored));res.writeHead(200,{'content-type':letter.mime,'content-length':bytes.length,'content-disposition':`${grantLetter[3]==='/view'&&letter.mime==='application/pdf'?'inline':'attachment'}; filename="${letter.name.replace(/["\\]/g,'_')}"`,'cache-control':'private, no-store'});return res.end(bytes)}return json(res,405,{error:'Method not allowed'})}
  if(url==='/api/kaneo-work'&&req.method==='GET'){
   try{const projects=await kaneoProjects();return json(res,200,{projects:projects.map(({title,url,tasks})=>({title,url,tasks:tasks.filter(t=>!t.done).map(({title,status,due_date})=>({title,status,due_date}))}))});}
-  catch{return json(res,502,{error:'Check the Kaneo URL, workspace ID, and API token in Settings.'});}
+  catch(error){return json(res,200,{projects:[],error:error.message});}
  }
  if(url==='/api/dashboard'&&req.method==='GET'){const isInKind=x=>x.type==='Income'&&x.contributionType&&x.contributionType!=='Cash',income=db.transactions.filter(x=>x.type==='Income'&&!isInKind(x)).reduce((s,x)=>s+Number(x.amount||0),0),inKind=db.transactions.filter(isInKind).reduce((s,x)=>s+Number(x.amount||0),0),expenses=db.transactions.filter(x=>x.type==='Expense').reduce((s,x)=>s+Number(x.amount||0),0);return json(res,200,{finance:{income,inKind,expenses,balance:income-expenses,count:db.transactions.length},marketing:{open:db.marketing.filter(x=>x.status!=='Done').length,total:db.marketing.length},newsletters:{active:db.newsletters.filter(x=>x.status!=='Published').length},upcoming:(db.websiteContent.published.events||[]).filter(e=>e.visible!==false&&e.date?.slice(0,10)>=new Date().toISOString().slice(0,10)).sort((a,b)=>a.date.localeCompare(b.date)).slice(0,5).map(({title,date})=>({title,date})),activity:db.activity.slice(0,8)})}
  if(url==='/api/events'&&req.method==='GET')return json(res,200,{events:db.events.map(event=>({id:event.id,title:event.title}))});
