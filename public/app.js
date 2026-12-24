@@ -50,7 +50,7 @@ async function loadHome(){
  $('#refresh-overview').onclick=loadHome;
  const host=$('#overview-tasks');host.textContent='Loading Kaneo tasks…';
  try{
-  const {projects,error}=await api('/api/kaneo-work');
+  const {projects,accounts=[],error}=await api('/api/kaneo-work');
   if(error)throw Error(error);
   const tasks=projects.flatMap(project=>project.tasks.map(task=>({...task,project:project.title,link:`${project.url}?taskId=${encodeURIComponent(task.id)}`})));
   tasks.sort((a,b)=>(a.due_date||'9999').localeCompare(b.due_date||'9999'));
@@ -59,11 +59,38 @@ async function loadHome(){
   const overdue=task=>Boolean(task.due_date&&task.due_date.slice(0,10)<today);
   host.innerHTML=`<div class="overview-filters"><label>Search tasks<input type="search" placeholder="Title, project, or owner"></label><label>Project<select><option value="">All projects</option>${options(tasks.map(task=>task.project))}</select></label><label>Assignee<select><option value="">All assignees</option>${options(tasks.flatMap(task=>task.owners.length?task.owners:['Unassigned']))}</select></label><label>Due<select><option value="">Any date</option><option value="overdue">Overdue</option><option value="undated">No due date</option></select></label></div><p class="overview-count muted" role="status"></p><div class="overview-task-list"></div>`;
   const [search,project,owner,due]=host.querySelectorAll('input,select');
+  const preferenceKey='rfd.overview.kaneo.'+(state.session?.preferenceKey||'');
+  let preference={};
+  try{preference=JSON.parse(localStorage.getItem(preferenceKey)||'{}')||{};}catch{}
+  const choices=[...accounts];
+  if(preference.id&&!choices.some(account=>account.id===preference.id))choices.push({id:preference.id,name:preference.name||'Saved account'});
+  choices.sort((a,b)=>a.name.localeCompare(b.name)||String(a.id).localeCompare(String(b.id)));
+  const toolbar=document.createElement('div');
+  toolbar.className='overview-filters';
+  toolbar.innerHTML=`<label>Task view<select name="taskView"><option value="all">All Tasks</option><option value="mine">My Tasks</option></select></label><label>Your Kaneo account<select name="taskAccount"><option value="">Choose your account</option>${choices.map(account=>`<option value="${esc(account.id)}">${esc(account.name)}${choices.filter(other=>other.name===account.name).length>1?' ('+esc(String(account.id))+')':''}</option>`).join('')}</select></label>`;
+  host.prepend(toolbar);
+  const [view,account]=toolbar.querySelectorAll('select');
+  view.value=preference.view==='mine'||!preference.view&&preference.id?'mine':'all';
+  account.value=preference.id||'';
+  account.closest('label').hidden=view.value!=='mine';
+  for(const control of [view,account])control.addEventListener('change',()=>{
+   account.closest('label').hidden=view.value!=='mine';
+   try{localStorage.setItem(preferenceKey,JSON.stringify({view:view.value,id:account.value,name:choices.find(item=>item.id===account.value)?.name}));}catch{}
+   renderTasks();
+  });
   function renderTasks(){
+   const list=host.querySelector('.overview-task-list');
+   const count=host.querySelector('.overview-count');
+   if(view.value==='mine'&&!account.value){
+    count.textContent=choices.length?'Select your Kaneo account to see your assigned tasks.':'No assigned Kaneo accounts were found. Use All Tasks to see the workspace.';
+    list.replaceChildren();
+    return;
+   }
+   const scope=view.value==='mine'?tasks.filter(task=>task.ownerIds?.includes(account.value)):tasks;
    const query=search.value.trim().toLowerCase();
-   const visible=tasks.filter(task=>[task.title,task.project,...task.owners].join(' ').toLowerCase().includes(query)&&(!project.value||project.value===task.project)&&(!owner.value||(task.owners.length?task.owners:['Unassigned']).includes(owner.value))&&(!due.value||(due.value==='overdue'?overdue(task):!task.due_date)));
-   host.querySelector('.overview-count').textContent=`${visible.length} of ${tasks.length} open tasks · ${tasks.filter(overdue).length} overdue`;
-   host.querySelector('.overview-task-list').innerHTML=visible.map(task=>`<a class="overview-task" href="${esc(task.link)}" target="_blank" rel="noopener noreferrer"><div><strong>${esc(task.title)}</strong><small>${esc(task.project)}</small></div><span class="overview-chip">${esc(task.status.replaceAll('-',' '))}</span><span>${esc(task.owners.join(', ')||'Unassigned')}</span><span class="${overdue(task)?'overview-overdue':''}">${task.due_date?esc(date(task.due_date.slice(0,10))):'No due date'}</span></a>`).join('')||'<p class="muted">No tasks match these filters.</p>';
+   const visible=scope.filter(task=>[task.title,task.project,...task.owners].join(' ').toLowerCase().includes(query)&&(!project.value||project.value===task.project)&&(!owner.value||(task.owners.length?task.owners:['Unassigned']).includes(owner.value))&&(!due.value||(due.value==='overdue'?overdue(task):!task.due_date)));
+   host.querySelector('.overview-count').textContent=`${visible.length} of ${scope.length} open tasks · ${scope.filter(overdue).length} overdue`;
+   host.querySelector('.overview-task-list').innerHTML=visible.map(task=>`<a class="overview-task" href="${esc(task.link)}" target="_blank" rel="noopener noreferrer"><div><strong>${esc(task.title)}</strong><small>${esc(task.project)}</small></div><span class="overview-chip">${esc(task.status.replaceAll('-',' '))}</span><span>${esc(task.owners.join(', ')||'Unassigned')}</span><span class="${overdue(task)?'overview-overdue':''}">${task.due_date?esc(date(task.due_date.slice(0,10))):'No due date'}</span></a>`).join('')||'<p class="muted">No tasks in this view match these filters.</p>';
   }
   for(const control of [search,project,owner,due])control.addEventListener('input',renderTasks);
   renderTasks();
