@@ -65,6 +65,8 @@ async function loadHome(){
  quickLink('Notion',d.overviewLinks?.notion);
  $('#refresh-overview').onclick=loadHome;
  const host=$('#overview-tasks');host.textContent='Loading Kaneo tasks…';
+ const preview=$('#overview-preview'),taskDetails=$('#overview-task-details');
+ preview.textContent='Loading Kaneo tasks…';
  try{
   const {projects,accounts=[],error}=await api('/api/kaneo-work');
   if(error)throw Error(error);
@@ -103,18 +105,21 @@ async function loadHome(){
    summary.querySelector('[data-count="overdue"] strong').textContent=scope.filter(overdue).length;
    summary.querySelector('[data-count="waiting"] strong').textContent=scope.filter(waiting).length;
    if(view.value==='mine'&&!account.value){
+    preview.textContent='Choose your Kaneo account under the task filters.';
     count.textContent=choices.length?'Select your Kaneo account to see your assigned tasks.':'No assigned Kaneo accounts were found. Use All Tasks to see the workspace.';
     list.replaceChildren();
     return;
    }
    const query=search.value.trim().toLowerCase();
+  const attentionTasks=[...scope].sort((a,b)=>Number(overdue(b))-Number(overdue(a))||Number(waiting(b))-Number(waiting(a))||(a.due_date||'9999').localeCompare(b.due_date||'9999')).slice(0,4);
+  preview.innerHTML=attentionTasks.map(task=>`<a class="overview-preview-row" href="${esc(task.link)}" target="_blank" rel="noopener noreferrer"><span><strong>${esc(task.title)}</strong><small>${esc(task.project)} · ${esc(task.owners.join(', ')||'Unassigned')}</small></span><span class="overview-chip ${overdue(task)?'overview-overdue':''}">${overdue(task)?'Overdue':waiting(task)?'Waiting':task.due_date?esc(date(task.due_date.slice(0,10))):'Open'}</span></a>`).join('')||'<p class="muted">No open tasks.</p>';
    const visible=scope.filter(task=>[task.title,task.project,...task.owners].join(' ').toLowerCase().includes(query)&&(!project.value||project.value===task.project)&&(!owner.value||(task.owners.length?task.owners:['Unassigned']).includes(owner.value))&&(!due.value||(due.value==='overdue'?overdue(task):due.value==='waiting'?waiting(task):!task.due_date)));
    host.querySelector('.overview-count').textContent=`${visible.length} of ${scope.length} open tasks · ${scope.filter(overdue).length} overdue`;
    host.querySelector('.overview-task-list').innerHTML=visible.map(task=>`<a class="overview-task" href="${esc(task.link)}" target="_blank" rel="noopener noreferrer"><div><strong>${esc(task.title)}</strong><small>${esc(task.project)}</small></div><span class="overview-chip">${esc(task.status.replaceAll('-',' '))}</span><span>${esc(task.owners.join(', ')||'Unassigned')}</span><span class="${overdue(task)?'overview-overdue':''}">${task.due_date?esc(date(task.due_date.slice(0,10))):'No due date'}</span></a>`).join('')||'<p class="muted">No tasks in this view match these filters.</p>';
   }
   for(const control of [search,project,owner,due])control.addEventListener('input',renderTasks);
   due.add(new Option('Waiting on response','waiting'));
-  const focusTasks=()=>{view.focus({preventScroll:true});host.scrollIntoView({block:'start'});};
+  const focusTasks=()=>{taskDetails.open=true;view.focus({preventScroll:true});taskDetails.scrollIntoView({block:'nearest'});};
   summary.innerHTML=[['mine','My open tasks','—'],['all','All open tasks',tasks.length],['overdue','Overdue','—'],['waiting','Waiting on response','—']].map(([key,label,count])=>`<button type="button" class="overview-stat" data-count="${key}"><span>${label}</span><strong>${count}</strong></button>`).join('');
   for(const button of summary.querySelectorAll('button'))button.onclick=()=>{
    const key=button.dataset.count;
@@ -135,7 +140,7 @@ async function loadHome(){
    view.dispatchEvent(new Event('change'));focusTasks();
   };
   renderTasks();
- }catch(error){host.textContent=error.message;projectList.textContent='Projects unavailable.';}
+ }catch(error){preview.textContent=error.message;host.replaceChildren();projectList.textContent='Projects unavailable.';}
 }
 const metric=(label,value)=>`<div class="metric"><span>${label}</span><b>${value}</b></div>`;
 const transactionFees=item=>Array.isArray(item.fees)?item.fees.filter(x=>Number(x.amount)>0):(Number(item.processingFee)>0?[{provider:item.processor||'Other',type:'Processing fee',amount:Number(item.processingFee)}]:[]),feeTotal=item=>transactionFees(item).reduce((sum,x)=>sum+Number(x.amount||0),0);

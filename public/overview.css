@@ -19,6 +19,29 @@
 #page-home[data-theme="dark"] .overview-task:is(:hover,:focus-visible) { background:var(--overview-hover); }
 #page-home[data-theme="dark"] .overview-overdue { color:#ff9090; }
 .overview-bottom { grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr)); }
+.shell:has(#page-home.active[data-theme="dark"]) { background:#18191b; color:#f4f4f5; }
+.shell:has(#page-home.active) main { margin-top:0; }
+.shell:has(#page-home.active) main > header > div { display:none; }
+.shell:has(#page-home.active[data-theme="dark"]) aside { background:#111214; }
+#page-home[data-theme="dark"] { background:#18191b; padding:0; border-radius:0; }
+.overview-header { padding:10px 0 6px; }
+.overview-header .overview-date { margin-bottom:0; }
+.overview-primary { display:grid; grid-template-columns:minmax(0,1.45fr) minmax(0,1fr); gap:12px; align-items:start; }
+#page-home .overview-panel,#page-home .overview-bottom article { padding:16px; box-shadow:none; border-radius:12px; }
+.overview-preview-row { display:flex; gap:10px; justify-content:space-between; align-items:center; text-decoration:none; color:inherit; padding:10px 0; border-bottom:1px solid var(--overview-border,#ddd); }
+.overview-preview-row strong,.overview-preview-row small { display:block; }
+.overview-preview-row small { margin-top:4px; color:var(--overview-muted,#62616b); }
+.overview-preview-row:is(:hover,:focus-visible) strong { text-decoration:underline; }
+.overview-preview-row .overview-chip { flex-shrink:0; }
+#overview-task-details > summary { margin-top:12px; cursor:pointer; font-weight:650; }
+#overview-links { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr)); gap:8px; }
+#overview-links a { justify-content:flex-start; text-align:left; }
+.overview-stat { border-top-width:1px; border-left:3px solid #dc2626; box-shadow:none; }
+.overview-stat strong { grid-row:1; }
+@media(max-width:900px) {
+ .overview-primary { grid-template-columns:1fr; gap:0; }
+ #page-home #summary { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
 .overview-panel { margin-bottom:16px; }
 .overview-filters { display:grid; grid-template-columns:2fr repeat(3,minmax(0,1fr)); gap:12px; margin:16px 0; }
 .overview-filters label { display:grid; gap:6px; min-width:0; font-size:.85rem; }
