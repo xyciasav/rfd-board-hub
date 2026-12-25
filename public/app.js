@@ -50,7 +50,11 @@ async function loadHome(){
  const themeKey='rfd.overview.theme.'+(state.session?.preferenceKey||'');
  let light=false;
  try{light=localStorage.getItem(themeKey)==='light';}catch{}
- const applyTheme=()=>{home.dataset.theme=light?'light':'dark';theme.textContent=light?'Dark mode':'Light mode';};
+ const applyTheme=()=>{
+  home.dataset.theme=document.documentElement.dataset.hubTheme=light?'light':'dark';
+  theme.textContent=light?'Dark mode':'Light mode';
+  theme.setAttribute('aria-pressed',String(light));
+ };
  theme.onclick=()=>{light=!light;applyTheme();try{localStorage.setItem(themeKey,home.dataset.theme);}catch{}};
  applyTheme();
  const summary=$('#summary'),projectList=$('#overview-projects');
