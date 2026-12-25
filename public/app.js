@@ -38,6 +38,9 @@ async function loadHome(){
  const d=await api('/api/dashboard');
  const home=$('#page-home'),header=home.querySelector('.overview-header'),greeting=header.querySelector('h2');
  greeting.textContent=`Welcome back, ${state.session?.name?.trim().split(/\s+/)[0]||'board member'}.`;
+ const profile=$('#overview-profile');
+ profile.textContent=(state.session?.name||'Board member').trim().split(/\s+/).slice(0,2).map(word=>word[0]).join('').toUpperCase();
+ profile.title=state.session?.name||'Board member';
  if(!header.querySelector('.overview-date')){
   const day=document.createElement('p');day.className='overview-date';
   day.textContent=new Intl.DateTimeFormat(undefined,{dateStyle:'full',timeZone:'America/Los_Angeles'}).format(new Date());
@@ -56,13 +59,13 @@ async function loadHome(){
  $('#attention').innerHTML=(d.upcoming||[]).map(item=>`<div class="attention-row"><b>${esc(item.title)}</b> · ${date(item.date.slice(0,10))}</div>`).join('')||'<p class="muted">No upcoming published events.</p>';
  $('#activity').innerHTML=d.activity.filter(item=>item.action!=='integrations.update').map(item=>`<div class="row"><b>${esc(item.user)}</b> · ${esc(item.action.replace(/[._-]/g,' '))}<br><span class="muted">${esc(item.label)}</span></div>`).join('')||'<p class="muted">No recent activity.</p>';
  const links=$('#overview-links');
- const quickLink=(label,value)=>{
-  try{const url=new URL(value);if(!['http:','https:'].includes(url.protocol)||url.username||url.password)return;const link=document.createElement('a');link.className='secondary ui-button';link.href=url.href;link.target='_blank';link.rel='noopener noreferrer';link.textContent=label;links.append(link);}catch{}
+ const quickLink=(label,value,icon)=>{
+  try{const url=new URL(value);if(!['http:','https:'].includes(url.protocol)||url.username||url.password)return;const link=document.createElement('a');link.href=url.href;link.target='_blank';link.rel='noopener noreferrer';link.innerHTML=`<span aria-hidden="true" class="overview-link-icon">${esc(icon)}</span><span>${esc(label)}</span><span class="overview-link-arrow" aria-hidden="true">↗</span>`;links.append(link);}catch{}
  };
  links.replaceChildren();
- quickLink('Kaneo','https://projects.ragefordemocracy.com');
- quickLink('Public website','https://ragefordemocracy.com');
- quickLink('Notion',d.overviewLinks?.notion);
+ quickLink('Project tracker','https://projects.ragefordemocracy.com','▤');
+ quickLink('Public website','https://ragefordemocracy.com','◎');
+ quickLink('Knowledge base',d.overviewLinks?.notion,'▣');
  $('#refresh-overview').onclick=loadHome;
  const host=$('#overview-tasks');host.textContent='Loading Kaneo tasks…';
  const preview=$('#overview-preview'),taskDetails=$('#overview-task-details');
