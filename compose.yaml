@@ -1,11 +1,14 @@
 services:
   rfd-board-hub:
-    image: ghcr.io/xyciasav/rfd-board-hub:1.22.24
+    image: ghcr.io/xyciasav/rfd-board-hub:1.22.25
     container_name: rfd-board-hub
     restart: unless-stopped
     ports:
       - "${RFD_HUB_PORT:-4380}:3000"
     environment:
+      UMAMI_URL: ${UMAMI_URL:-}
+      UMAMI_API_KEY: ${UMAMI_API_KEY:-}
+      UMAMI_WEBSITE_ID: ${UMAMI_WEBSITE_ID:-}
       CANVA_CLIENT_ID: ${CANVA_CLIENT_ID:-}
       CANVA_CLIENT_SECRET: ${CANVA_CLIENT_SECRET:-}
       CANVA_REDIRECT_URI: ${CANVA_REDIRECT_URI:-}

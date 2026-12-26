@@ -35,6 +35,7 @@ function configured(){return Boolean(process.env.BOARD_PASSWORD_HASH&&process.en
 function passwordOk(value){if(process.env.BOARD_PASSWORD_HASH&&process.env.BOARD_PASSWORD_SALT){const got=hash(value,process.env.BOARD_PASSWORD_SALT),expected=Buffer.from(process.env.BOARD_PASSWORD_HASH,'hex');return got.length===expected.length&&timingSafeEqual(got,expected)}return Boolean(process.env.BOARD_PASSWORD)&&value===process.env.BOARD_PASSWORD}
 function secureRequest(req){const forwarded=String(req.headers['x-forwarded-proto']||'').split(',')[0].trim().toLowerCase();return process.env.COOKIE_SECURE==='true'||forwarded==='https'||Boolean(req.socket?.encrypted)}
 const roleRank={viewer:0,editor:1,admin:2};
+const canvaRefreshes=new Map();
 function keycloakRole(claims,clientId){const roles=[...(claims.realm_access?.roles||[]),...(claims.resource_access?.[clientId]?.roles||[])].map(x=>String(x).toLowerCase());if(roles.some(x=>['rfd-admin','board-admin','admin'].includes(x)))return 'admin';if(roles.some(x=>['rfd-editor','board-editor','editor','treasurer'].includes(x)))return 'editor';return 'viewer'}
 async function keycloakLogin(username,password){const c=db.integrations.keycloak;if(!c.enabled||!c.url||!c.realm||!c.clientId)throw Error('Keycloak login is not configured');const form=new URLSearchParams({grant_type:'password',client_id:c.clientId,username,password,scope:'openid profile email'});if(c.clientSecret)form.set('client_secret',c.clientSecret);const endpoint=`${c.url.replace(/\/$/,'')}/realms/${encodeURIComponent(c.realm)}/protocol/openid-connect/token`,response=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:form,signal:AbortSignal.timeout(15000)}),data=await response.json().catch(()=>({}));if(!response.ok)throw Error(response.status===401||response.status===400?'Username or password was not accepted.':data.error_description||`Keycloak returned ${response.status}`);let claims={};try{claims=JSON.parse(Buffer.from(data.access_token.split('.')[1],'base64url').toString())}catch{}return {name:claims.name||claims.preferred_username||username,username:claims.preferred_username||username,sub:claims.sub||'',role:keycloakRole(claims,c.clientId),keycloakTokenExpiresAt:Date.now()+Math.max(60,Number(data.expires_in||300))*1000,expiresAt:Date.now()+12*60*60*1000}}
 function requireAuth(req,res){if(process.env.AUTH_BYPASS==='true')return {name:'Local preview',role:'admin'};const s=session(req);if(!s){json(res,401,{error:'Sign in required'});return null}return {...s,role:s.role||(s.bootstrap?'admin':'viewer')}}
@@ -143,6 +144,24 @@ async function api(req,res,url){
  if(url==='/api/login'&&req.method==='POST'){const b=await body(req),enteredPassword=String(b.password||''),bootstrapAllowed=process.env.ALLOW_BOARD_PASSWORD_LOGIN!=='false';let identity;if(db.integrations.keycloak.enabled&&!(bootstrapAllowed&&passwordOk(enteredPassword))){try{identity=await keycloakLogin(clean(b.name),enteredPassword)}catch(e){return json(res,401,{error:e.message})}}else{if(!configured())return json(res,503,{error:'Set BOARD_PASSWORD before inviting board members.'});if(!passwordOk(enteredPassword))return json(res,401,{error:'That password was not accepted.'});identity={name:clean(b.name)||'Board administrator',at:Date.now(),bootstrap:true}}const sid=randomBytes(32).toString('hex');sessions.set(sid,identity);res.setHeader('set-cookie',`rfd_session=${sid}; HttpOnly; SameSite=Lax; Path=/; Max-Age=43200${secureRequest(req)?'; Secure':''}`);return json(res,200,{ok:true})}
  if(url==='/api/logout'&&req.method==='POST'){sessions.delete(cookies(req).rfd_session);res.setHeader('set-cookie','rfd_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0');return json(res,200,{ok:true})}
  const user=requireAuth(req,res);if(!user)return;
+ if(req.method==='GET'&&url==='/api/marketing-traffic'){
+  const {UMAMI_API_KEY:key,UMAMI_URL:base,UMAMI_WEBSITE_ID:website}=process.env;
+  if(!key||!base||!website)return json(res,200,{configured:false});
+  try{
+   const origin=new URL(base);
+   if(origin.protocol!=='https:'||origin.username||origin.password)throw Error();
+   const endpoint=new URL('/api/websites/'+encodeURIComponent(website)+'/',origin);
+   const end=Date.now(),start=end-30*864e5,previous=start-30*864e5;
+   const request=(path,from,to,extra={})=>fetchJson(new URL(path+'?'+new URLSearchParams({startAt:from,endAt:to,...extra}),endpoint),{headers:{Authorization:'Bearer '+key},redirect:'error'},'Umami');
+   const [current,prior,trend,top]=await Promise.allSettled([
+    request('stats',start,end),request('stats',previous,start),request('pageviews',start,end,{unit:'day',timezone:'America/Los_Angeles'}),
+    request('metrics',start,end,{type:'path',limit:'5'}).catch(()=>request('metrics',start,end,{type:'url',limit:'5'}))
+   ]);
+   if(current.status!=='fulfilled')throw Error();
+   const number=value=>Number.isFinite(Number(value?.value??value))&&value!=null?Number(value?.value??value):null;
+   return json(res,200,{configured:true,visitors:number(current.value.visitors),previousVisitors:number(prior.value?.visitors),pageviews:number(current.value.pageviews),trend:(Array.isArray(trend.value?.pageviews)?trend.value.pageviews:[]).slice(-31).map(row=>({date:String(row.x||'').slice(0,10),views:number(row.y)})),top:(Array.isArray(top.value)?top.value:[]).slice(0,5).map(row=>({path:String(row.x||''),views:number(row.y)}))});
+  }catch{return json(res,200,{configured:true,error:'Could not read website analytics. Check the Umami URL, API key, and website ID.'});}
+ }
  if(req.method==='GET'&&url==='/api/nootion'){
   const {url:base,apiKey:key,pageIds:ids}=nootionSettings();
   if(!base||!key||!ids)return json(res,200,{configured:false,items:[]});
@@ -176,6 +195,14 @@ async function api(req,res,url){
   if(!configured)return json(res,200,{configured:false,items:[]});
   const current=session(req);
   if(!current)return json(res,401,{error:'Sign in to connect Canva.'});
+  const connectionId=current.sub?JSON.stringify([db.integrations.keycloak.url,db.integrations.keycloak.realm,current.sub,clientId]):'';
+  db.canvaConnections??={};
+  const readConnection=()=>connectionId?db.canvaConnections[connectionId]:current.canva;
+  const storeConnection=async token=>{
+   if(connectionId){db.canvaConnections[connectionId]=token;await save();}
+   else current.canva=token;
+   return token;
+  };
   const tokenRequest=async fields=>{
    const token=await fetchJson('https://api.canva.com/rest/v1/oauth/token',{
     method:'POST',headers:{Authorization:'Basic '+Buffer.from(clientId+':'+secret).toString('base64'),'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(fields)
@@ -197,17 +224,19 @@ async function api(req,res,url){
     const query=new URL(req.url,'http://localhost').searchParams,flow=current.canvaFlow;
     if(!flow||flow.expires<Date.now()||query.get('state')!==flow.state||!query.get('code'))return json(res,400,{error:'Canva authorization expired or was cancelled. Start again from Marketing.'});
     delete current.canvaFlow;
-    current.canva=await tokenRequest({grant_type:'authorization_code',code:query.get('code'),redirect_uri:redirect,code_verifier:flow.verifier});
+    await storeConnection(await tokenRequest({grant_type:'authorization_code',code:query.get('code'),redirect_uri:redirect,code_verifier:flow.verifier}));
     res.writeHead(303,{location:'/?workspace=marketing','cache-control':'no-store'});return res.end();
    }
-   if(!current.canva)return json(res,200,{configured:true,connected:false,items:[]});
-   if(current.canva.expires<=Date.now()+30000){
-    current.canvaRefresh??=tokenRequest({grant_type:'refresh_token',refresh_token:current.canva.refresh}).then(token=>current.canva=token).finally(()=>{delete current.canvaRefresh;});
-    await current.canvaRefresh;
+   let connection=readConnection();
+   if(!connection)return json(res,200,{configured:true,connected:false,items:[]});
+   if(connection.expires<=Date.now()+30000){
+    const refreshKey=connectionId||current;
+    if(!canvaRefreshes.has(refreshKey))canvaRefreshes.set(refreshKey,tokenRequest({grant_type:'refresh_token',refresh_token:connection.refresh}).then(storeConnection).finally(()=>canvaRefreshes.delete(refreshKey)));
+    connection=await canvaRefreshes.get(refreshKey);
    }
-   const data=await fetchJson('https://api.canva.com/rest/v1/designs?sort_by=modified_descending',{headers:{Authorization:'Bearer '+current.canva.access}},'Canva');
+   const data=await fetchJson('https://api.canva.com/rest/v1/designs?sort_by=modified_descending',{headers:{Authorization:'Bearer '+connection.access}},'Canva');
    return json(res,200,{configured:true,connected:true,items:(data.items||[]).slice(0,12).map(item=>({title:item.title||'Untitled design',url:item.urls?.edit_url,thumbnail:item.thumbnail?.url}))});
-  }catch{return json(res,200,{configured:true,connected:Boolean(current.canva),items:[],error:'Canva could not load. Reconnect from Marketing to try again.'});}
+  }catch{return json(res,200,{configured:true,connected:Boolean(readConnection()),items:[],error:'Canva could not load. Reconnect from Marketing to try again.'});}
  }
  if(url==='/api/integrations'&&!requireRole(user,'admin',res))return;
  const viewerReport=req.method==='POST'&&(/^\/api\/transactions\/[^/]+\/reports$/.test(url)||url==='/api/signups');
