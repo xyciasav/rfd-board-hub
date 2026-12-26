@@ -8,8 +8,9 @@
   `design:meta:read`. Members authorize their own account from Marketing.
   Keycloak users keep the connection across Hub sessions. Shared-password
   sign-ins keep the connection for the current session.
-- For self-hosted Umami, set `UMAMI_URL`, `UMAMI_API_KEY`, and
-  `UMAMI_WEBSITE_ID` in the Hub stack environment. The key must be able to
+- For self-hosted Umami, use **Settings → Integrations → Umami website analytics**
+  or set `UMAMI_URL`, `UMAMI_API_KEY`, and `UMAMI_WEBSITE_ID` as stack defaults.
+  The key must be able to
   access the specified website. Marketing shows aggregate website analytics.
 - For Nootion, enter the instance URL, read-only token, and page IDs under
   **Settings → Integrations → Nootion documents**. As defaults, set
