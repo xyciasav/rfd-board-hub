@@ -270,7 +270,7 @@ async function api(req,res,url){
     if(!flow||flow.expires<Date.now()||query.get('state')!==flow.state||!query.get('code'))return json(res,400,{error:'Canva authorization expired or was cancelled. Start again from Marketing.'});
     delete current.canvaFlow;
     await storeConnection(await tokenRequest({grant_type:'authorization_code',code:query.get('code'),redirect_uri:redirect,code_verifier:flow.verifier}));
-    res.writeHead(303,{location:'/?workspace=marketing','cache-control':'no-store'});return res.end();
+    res.writeHead(303,{location:'/','cache-control':'no-store'});return res.end();
    }
    let connection=readConnection();
    if(!connection)return json(res,200,{configured:true,connected:false,items:[]});

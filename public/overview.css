@@ -185,33 +185,31 @@
 #page-home .overview-preview-row::before { background:var(--tasks-accent); }
 #page-home .overview-preview-row:hover { background:color-mix(in srgb,var(--tasks-accent) 9%,transparent); }
 
-.marketing-overview { grid-template-columns:minmax(0,1fr); gap:24px; }
-.marketing-jump { display:flex; flex-wrap:wrap; gap:8px; }
-.marketing-jump a {
- padding:8px 12px; text-decoration:none; color:var(--ink); background:var(--card);
- border:1px solid var(--line); border-radius:8px; font-size:.86rem; font-weight:650;
-}
-.marketing-jump a:is(:hover,:focus-visible) { border-color:var(--area-accent,#9b7cdb); }
-.marketing-area { min-width:0; display:grid; gap:12px; }
-.marketing-area :is(h3[id],#insights-content) { scroll-margin-top:100px; }
-#page-marketing .marketing-area > h3 { font-size:1.25rem; margin:0; }
-.marketing-area > h3::before,.marketing-social .insights-hero h2::before {
- content:""; display:inline-block; width:8px; height:8px; border-radius:50%;
- background:var(--area-accent); margin-inline-end:9px; vertical-align:middle;
-}
-.marketing-web { --area-accent:#558df2; grid-template-columns:minmax(0,2fr) minmax(0,1fr); align-items:start; }
-.marketing-web > :is(h3,.marketing-kpis) { grid-column:1/-1; }
-.marketing-web .marketing-wide { grid-column:auto; }
-.marketing-web .marketing-kpis article { border-top-color:var(--area-accent); }
+.marketing-web { display:grid; grid-template-columns:minmax(0,1.8fr) minmax(0,1fr); gap:12px; }
+.marketing-web > article,.marketing-production-grid article { min-width:0; padding:clamp(14px,2vw,22px); }
+.marketing-web h3,.marketing-production-grid h3 { margin:0 0 12px; }
+.marketing-web-stats { display:flex; flex-wrap:wrap; gap:12px 26px; padding-bottom:14px; border-bottom:1px solid var(--line); }
+.marketing-web-stats h4 { margin:0 0 4px; font-size:.83rem; }
+.marketing-web-stats small { display:block; margin-top:3px; color:var(--muted); }
+.marketing-web-stats small.marketing-up { color:#197347; }
+.marketing-web-stats small.marketing-down { color:#a31d2b; }
+.marketing-traffic-panel .traffic-summary { margin-top:12px; }
+.marketing-pages-panel #marketing-top { display:block; }
+.marketing-page-row { display:grid; grid-template-columns:1em minmax(0,1fr) auto; gap:10px; align-items:center; padding:12px 0; border-top:1px solid var(--line); color:var(--ink); text-decoration:none; font-size:.85rem; }
+.marketing-page-row strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.marketing-page-row strong::first-letter { text-transform:uppercase; }
+.marketing-page-row span { color:var(--muted); font-variant-numeric:tabular-nums; }
+.marketing-page-row:is(:hover,:focus-visible) strong { text-decoration:underline; }
 .marketing-social { --area-accent:#df79ae; }
-.marketing-production { --area-accent:#50b39a; }
 .marketing-production-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; align-items:start; }
+.marketing-creative { display:grid; gap:12px; min-width:0; }
 .marketing-social .insights-hero {
- background:var(--card); color:var(--ink); border:1px solid var(--line);
- border-top:3px solid var(--area-accent); padding:16px; border-radius:12px; align-items:center;
+ background:transparent; color:var(--ink); border-bottom:1px solid var(--line);
+ padding:0 0 12px; border-radius:0; align-items:center;
 }
 .marketing-social .insights-hero h2 { font-family:inherit; font-size:1.2rem; font-weight:750; line-height:1.25; margin:0; }
 .marketing-social .insights-controls { flex-wrap:wrap; }
+#page-marketing .workspace-tabs { flex-wrap:wrap; }
 .marketing-social .insight-metrics article.primary { border-top:3px solid var(--area-accent); }
 .marketing-social .insight-metrics article > b { font-family:inherit; }
 .marketing-social .insight-panel { background:var(--card); min-width:0; }
@@ -221,6 +219,7 @@
 .marketing-social .ranked aside { position:static; width:auto; height:auto; color:inherit; background:transparent; padding:0; transform:none; }
 @media(max-width:740px) {
  .marketing-web,.marketing-production-grid { grid-template-columns:minmax(0,1fr); }
+ .marketing-page-row strong { white-space:normal; overflow-wrap:anywhere; }
  .marketing-social .insights-hero { align-items:stretch; }
 }
 @media(max-width:850px) {
