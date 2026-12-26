@@ -146,8 +146,8 @@ async function loadMarketingDeadlines(){
  }catch(error){host.textContent=error.message;}
 }
 async function loadMarketingPerformance(){
- const requests=await Promise.allSettled([api('/api/insights?days=30&platform=all'),api('/api/marketing-traffic'),api('/api/dashboard')]);
- const [social,traffic,dashboard]=requests.map(request=>request.status==='fulfilled'?request.value:null);
+ const requests=await Promise.allSettled([api('/api/insights?days=30&platform=all'),api('/api/marketing-traffic')]);
+ const [social,traffic]=requests.map(request=>request.status==='fulfilled'?request.value:null);
  const number=value=>value==null?'—':Number(value).toLocaleString();
  const kpi=(value,label)=>`<strong class="marketing-kpi-value">${number(value)}</strong><small>${esc(label)}</small>`;
  const comparison=(current,previous)=>{
@@ -163,9 +163,15 @@ async function loadMarketingPerformance(){
   const metric=[['followers','Followers'],['followercount','Followers'],['follows','New follows'],['newfollows','New follows'],['reach','Reach']].find(([key])=>totals?.[key]!=null);
   $('#marketing-'+platform.toLowerCase()).innerHTML=metric?kpi(totals[metric[0]],metric[1]+' · Last 30 days')+comparison(totals[metric[0]],prior?.[metric[0]]):kpi(null,social?.configured?'Metric unavailable':'Connect Buffer for social analytics');
  }
- $('#marketing-substack').innerHTML=kpi(dashboard?.newsletters?.active,'Newsletter drafts in Hub');
+ $('#marketing-pageviews').innerHTML=kpi(traffic?.pageviews,'Last 30 days');
  $('#marketing-traffic').innerHTML=kpi(traffic?.visitors,traffic?.error||(!traffic?.configured?'Connect Umami for website analytics':'Unique visitors · Last 30 days'));
  $('#marketing-traffic').insertAdjacentHTML('beforeend',comparison(traffic?.visitors,traffic?.previousVisitors));
+ if(traffic?.warning){
+  const warning=document.createElement('small');warning.textContent=traffic.warning;
+  $('#marketing-traffic').append(warning);
+ }
+ const dashboardLink=connectedCard({title:'Open connected Umami site',url:traffic?.dashboardUrl},'Website analytics');
+ if(dashboardLink)$('#marketing-traffic').append(dashboardLink);
  const points=(traffic?.trend||[]).filter(point=>point.date&&point.views!=null);
  const max=Math.max(1,...points.map(point=>point.views));
  $('#marketing-trend').innerHTML=points.length?`<p class="muted">${number(traffic.pageviews)} pageviews · Last 30 days</p><div class="marketing-trend-bars" aria-label="Daily website pageviews">${points.map(point=>`<div title="${esc(point.date)} · ${number(point.views)} pageviews"><meter min="0" max="${max}" value="${point.views}" aria-label="${esc(point.date)} · ${number(point.views)} pageviews"></meter></div>`).join('')}</div><div class="marketing-trend-labels"><span>${esc(date(points[0].date))}</span><span>${esc(date(points.at(-1).date))}</span></div>`:'<p class="muted">No website traffic trend is available yet.</p>';

@@ -161,7 +161,8 @@ async function api(req,res,url){
    const endpoint=new URL('/api/websites/'+encodeURIComponent(website)+'/',origin);
    const end=Date.now(),start=end-30*864e5,previous=start-30*864e5;
    const request=async(path,from,to,extra={})=>{
-    const response=await fetch(new URL(path+'?'+new URLSearchParams({startAt:from,endAt:to,...extra}),endpoint),{headers:{Authorization:'Bearer '+key},redirect:'error',signal:AbortSignal.timeout(10000)});
+    const query=extra.period?extra:{startAt:from,endAt:to,timezone:'America/Los_Angeles',...extra};
+    const response=await fetch(new URL(path+'?'+new URLSearchParams(query),endpoint),{headers:{Authorization:'Bearer '+key,'Cache-Control':'no-cache'},redirect:'error',cache:'no-store',signal:AbortSignal.timeout(10000)});
     if(!response.ok)throw Object.assign(new Error('Umami request failed.'),{status:response.status});
     return response.json();
    };
@@ -170,8 +171,29 @@ async function api(req,res,url){
     request('metrics',start,end,{type:'path',limit:'5'}).catch(()=>request('metrics',start,end,{type:'url',limit:'5'}))
    ]);
    if(current.status!=='fulfilled')throw current.reason;
-   const number=value=>Number.isFinite(Number(value?.value??value))&&value!=null?Number(value?.value??value):null;
-   return json(res,200,{configured:true,visitors:number(current.value.visitors),previousVisitors:number(prior.value?.visitors),pageviews:number(current.value.pageviews),trend:(Array.isArray(trend.value?.pageviews)?trend.value.pageviews:[]).slice(-31).map(row=>({date:String(row.x||'').slice(0,10),views:number(row.y)})),top:(Array.isArray(top.value)?top.value:[]).slice(0,5).map(row=>({path:String(row.x||''),views:number(row.y)}))});
+   const number=value=>{
+    const raw=value?.value??value;
+    return (typeof raw==='number'||typeof raw==='string'&&raw.trim())&&Number.isFinite(Number(raw))?Number(raw):null;
+   };
+   let stats=current.value?.data??current.value,series=trend.value?.data??trend.value;
+   let topPages=top.value?.data??top.value;
+   if(!(number(stats?.visitors)>0)&&!(number(stats?.pageviews)>0)){
+    const relative={period:'30day',timezone:'America/Los_Angeles'};
+    const fallback=await request('stats',start,end,relative).catch(()=>null);
+    const payload=fallback?.data??fallback;
+    if(number(payload?.visitors)>0||number(payload?.pageviews)>0){
+     stats=payload;
+     const [relativeTrend,relativeTop]=await Promise.allSettled([request('pageviews',start,end,{...relative,unit:'day'}),request('metrics',start,end,{...relative,type:'path',limit:'5'})]);
+     series=relativeTrend.value?.data??relativeTrend.value;
+     topPages=relativeTop.value?.data??relativeTop.value;
+    }
+   }
+   const visitors=number(stats?.visitors),pageviews=number(stats?.pageviews);
+   const priorStats=prior.value?.data??prior.value;
+   const daily=series?.pageviews??series?.views;
+   const dashboardUrl=new URL('/websites/'+encodeURIComponent(website),origin).href;
+   const warning=visitors==null?'Umami did not return a visitor count.':visitors===0&&!(pageviews>0)?'Umami returned no traffic for the configured website and period. Open the connected site in Umami to compare.':'';
+   return json(res,200,{configured:true,visitors,previousVisitors:number(stats?.comparison?.visitors??stats?.visitors?.prev??priorStats?.visitors),pageviews,dashboardUrl,warning,trend:(Array.isArray(daily)?daily:[]).slice(-31).map(row=>({date:String(row.x??row.date??'').slice(0,10),views:number(row.y??row.views??row.pageviews)})),top:(Array.isArray(topPages)?topPages:[]).slice(0,5).map(row=>({path:String(row.x??row.path??''),views:number(row.y??row.views)}))});
   }catch(error){
    const message=error.status===401||error.status===403?'Umami denied access. Check the API key and its website permissions.':error.status===404?'Umami could not find the website or API route. Check the server URL and website ID.':'Could not read website analytics from Umami.';
    return json(res,200,{configured:true,error:message});
@@ -194,10 +216,18 @@ async function api(req,res,url){
     for(const match of String(data.markdown||'').matchAll(/^\s*\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)\s*$/gm)){
      if(!URL.canParse(match[2]))continue;
      const target=new URL(match[2]);
-     if(target.origin===origin.origin&&/^\/page\/[a-z0-9-]+\/?$/i.test(target.pathname)&&!target.username&&!target.password&&match[1].trim().toLowerCase()!=='untitled')links.push({title:match[1].trim(),url:target.href});
-     if(links.length>=8)break;
+     if(target.origin===origin.origin&&/^\/page\/[a-z0-9-]+\/?$/i.test(target.pathname)&&!target.username&&!target.password)links.push({title:match[1].trim(),url:target.href});
+     if(links.length>=30)break;
     }
-    return {id,title:data.title,url,links,...(selected?{markdown:String(data.markdown||'').slice(0,100000)}:{})};
+    const documents=await Promise.all(links.map(async link=>{
+     if(link.title.toLowerCase()!=='untitled')return link;
+     const linkedId=new URL(link.url).pathname.split('/')[2];
+     try{
+      const child=await fetchJson(new URL('/api/pages/'+encodeURIComponent(linkedId)+'/content',origin),{headers:{Authorization:'Bearer '+key},redirect:'error'},'Nootion');
+      return {...link,title:clean(child.title)||'Untitled page'};
+     }catch{return {...link,title:'Untitled page'};}
+    }));
+    return {id,title:data.title,url,links:documents,...(selected?{markdown:String(data.markdown||'').slice(0,100000)}:{})};
    }));
    const items=results.filter(result=>result.status==='fulfilled').map(result=>result.value);
    if(!items.length&&allowed.length)return json(res,200,{configured:true,items,error:'Nootion could not read the selected documents. Check the page IDs and token access.'});
