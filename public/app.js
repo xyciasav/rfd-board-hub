@@ -173,14 +173,46 @@ async function loadMarketingPerformance(){
  const dashboardLink=connectedCard({title:'Open connected Umami site',url:traffic?.dashboardUrl},'Website analytics');
  if(dashboardLink)$('#marketing-traffic').append(dashboardLink);
  const points=(traffic?.trend||[]).filter(point=>point.date&&point.views!=null);
- const max=Math.max(1,...points.map(point=>point.views));
- $('#marketing-trend').innerHTML=points.length?`<p class="muted">${number(traffic.pageviews)} pageviews · Last 30 days</p><div class="marketing-trend-bars" aria-label="Daily website pageviews">${points.map(point=>`<div title="${esc(point.date)} · ${number(point.views)} pageviews"><meter min="0" max="${max}" value="${point.views}" aria-label="${esc(point.date)} · ${number(point.views)} pageviews"></meter></div>`).join('')}</div><div class="marketing-trend-labels"><span>${esc(date(points[0].date))}</span><span>${esc(date(points.at(-1).date))}</span></div>`:'<p class="muted">No website traffic trend is available yet.</p>';
+ renderTrafficChart($('#marketing-trend'),points,traffic?.pageviews);
  const topPosts=[...(social?.data?.current?.posts||[])].sort((a,b)=>b.derivedEngagements-a.derivedEngagements).slice(0,4).map(post=>({title:String(post.text||'Social post').slice(0,100),label:`${post.platform||'Social'} · ${number(post.derivedEngagements)} engagements`,url:post.externalLink}));
  const site='https://ragefordemocracy.com';
  const topPages=(traffic?.top||[]).filter(page=>/^\/(?!\/)/.test(page.path)&&URL.canParse(page.path,site)&&new URL(page.path,site).origin===site).map(page=>({title:page.path,label:`Website · ${number(page.views)} pageviews`,url:new URL(page.path,site).href}));
  const host=$('#marketing-top');host.replaceChildren();
  for(const item of [...topPages,...topPosts]){const card=connectedCard(item,item.label);if(card)host.append(card);}
  if(!host.children.length)host.textContent='Top pages and posts appear when analytics are available.';
+}
+function renderTrafficChart(host,points,total){
+ if(!points.length){host.innerHTML='<p class="muted">No website traffic trend is available yet.</p>';return;}
+ const fmt=value=>Number(value).toLocaleString();
+ const day=value=>new Date(value+'T12:00:00').toLocaleDateString(undefined,{month:'short',day:'numeric'});
+ const peak=points.reduce((highest,point)=>point.views>highest.views?point:highest);
+ const roughStep=Math.max(1,peak.views/4),unit=10**Math.floor(Math.log10(roughStep));
+ const step=([1,2,2.5,5,10].find(value=>value*unit>=roughStep)||10)*unit;
+ const ceiling=step*4;
+ const shownTotal=total??points.reduce((sum,point)=>sum+point.views,0);
+ host.innerHTML=`<div class="traffic-summary"><span><strong>${fmt(shownTotal)}</strong> pageviews</span><span><strong>${fmt(Math.round(points.reduce((sum,point)=>sum+point.views,0)/points.length))}</strong> daily average</span><span><strong>${fmt(peak.views)}</strong> peak on ${esc(day(peak.date))}</span></div>
+ <div class="traffic-chart"><div class="traffic-y" aria-hidden="true">${[4,3,2,1,0].map(i=>`<span>${fmt(i*step)}</span>`).join('')}</div>
+ <div class="traffic-plot" role="group" aria-label="Daily pageviews">${points.map((point,i)=>`<button type="button" class="traffic-day" data-day="${i}" aria-label="${esc(day(point.date))}, ${fmt(point.views)} pageviews" aria-pressed="false"><span aria-hidden="true"></span></button>`).join('')}</div>
+ <div class="traffic-x" aria-hidden="true">${[...new Set([0,Math.round((points.length-1)/3),Math.round((points.length-1)*2/3),points.length-1])].map(i=>`<span>${esc(day(points[i].date))}</span>`).join('')}</div></div>
+ <p class="traffic-readout muted" role="status"></p>`;
+ const buttons=[...host.querySelectorAll('.traffic-day')],readout=host.querySelector('.traffic-readout');
+ const select=button=>{
+  const point=points[Number(button.dataset.day)];
+  buttons.forEach(item=>item.setAttribute('aria-pressed',String(item===button)));
+  readout.textContent=`${day(point.date)} · ${fmt(point.views)} pageviews`;
+ };
+ buttons.forEach((button,index)=>{
+  const height=Math.max(.7,points[index].views/ceiling*100);
+  button.firstElementChild.style.height=`${height}%`;
+  button.addEventListener('mouseenter',()=>select(button));
+  button.addEventListener('focus',()=>select(button));
+  button.addEventListener('click',()=>select(button));
+  button.addEventListener('keydown',event=>{
+   const offset=event.key==='ArrowLeft'?-1:event.key==='ArrowRight'?1:0;
+   if(offset){event.preventDefault();buttons[index+offset]?.focus();}
+  });
+ });
+ select(buttons[points.indexOf(peak)]);
 }
 const metric=(label,value)=>`<div class="metric"><span>${label}</span><b>${value}</b></div>`;
 const transactionFees=item=>Array.isArray(item.fees)?item.fees.filter(x=>Number(x.amount)>0):(Number(item.processingFee)>0?[{provider:item.processor||'Other',type:'Processing fee',amount:Number(item.processingFee)}]:[]),feeTotal=item=>transactionFees(item).reduce((sum,x)=>sum+Number(x.amount||0),0);
