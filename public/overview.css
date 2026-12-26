@@ -94,6 +94,23 @@
 @media(max-width:420px) { #overview-links { grid-template-columns:1fr; } }
 .connected-document { white-space:pre-wrap; overflow-wrap:anywhere; max-height:28rem; overflow:auto; }
 
+/* Keep the same rail alignment on every Hub page. */
+#shell #nav button { width:100%; text-align:left; justify-content:flex-start; padding-inline:14px; }
+#shell #nav button::before { content:none; }
+#shell main > header #menu { order:-1; flex:none; }
+:root[data-hub-theme="dark"] .shell :is(.asset-card,.asset-info,.wpe-pages button,.wpe-past-events,.wpe-past-events .wpe-collection-item) {
+ background:var(--card); color:var(--ink); border-color:var(--line);
+}
+:root[data-hub-theme="dark"] .shell .asset-thumb { background:#36363c; }
+:root[data-hub-theme="dark"] .shell :is(.meeting-counts span,.wpe-number,.asset-info .pill) { background:#34343c; color:#e5e5ec; }
+:root[data-hub-theme="dark"] .shell :is(.asset-info small,.wpe-block-head small,.wpe-collection-item small,.wpe-collection-item p,.wpe-text-thumb) { color:var(--muted); }
+:root[data-hub-theme="dark"] .shell .wpe-pages button:is(.active,[aria-current="page"]) { background:#362125; color:#ffd1d2; border-color:#ad4c53; }
+:root[data-hub-theme="dark"] .shell :is(.meeting-date span,.meeting-date small,.meeting-date .eyebrow) { color:#ff9ea0; }
+:root[data-hub-theme="dark"] :is(.shell,dialog) :is(button,.ui-button).danger { background:#372127; color:#ffbec1; border-color:#88494e; }
+:root[data-hub-theme="dark"] dialog.wpe-article-preview article { background:#fff; color:#17171d; border-color:#dedee5; }
+:root[data-hub-theme="dark"] dialog.wpe-article-preview :is(th,td) { background:#fff; color:#17171d; border-color:#dedee5; }
+:root[data-hub-theme="dark"] dialog.wpe-article-preview .muted { color:#50505d; }
+
 /* Workspace theme and wide Overview rails. */
 .shell:has(#page-home.active) main > header > #overview-theme { flex:none; }
 #page-home.active { display:grid; gap:12px; align-items:start; }

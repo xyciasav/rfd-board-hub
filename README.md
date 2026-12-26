@@ -7,7 +7,9 @@
   `https://hub.ragefordemocracy.com/api/canva/callback`, in the Canva app and enable
   `design:meta:read`. Members authorize their own account from Marketing.
   Authorization lasts for the current Hub session.
-- For Nootion, set `NOOTION_URL` to the instance URL, `NOOTION_API_KEY` to a
+- For Nootion, enter the instance URL, read-only token, and page IDs under
+  **Settings → Integrations → Nootion documents**. As defaults, set
+  `NOOTION_URL` to the instance URL, `NOOTION_API_KEY` to a
   read-only token, and `NOOTION_PAGE_IDS` to a comma-separated list of up to 20
   page IDs. Every signed-in Hub member can read the selected pages in Marketing
   and Overview. Choose pages that can be shared with that audience.

@@ -20,7 +20,7 @@ const sorted=items=>[...items].sort((a,b)=>Number(a.order||0)-Number(b.order||0)
 
 export async function renderWebsite({api,esc}) {
  const root=document.querySelector('#website-content');
- if(!document.querySelector('link[data-page-editor]')){for(const href of ['/website-page-editor.css?v=1.22.22','/article-preview-markdown.css?v=1.22.22']){const css=document.createElement('link');css.rel='stylesheet';css.href=href;css.dataset.pageEditor='true';document.head.append(css);}}
+ if(!document.querySelector('link[data-page-editor]')){for(const href of ['/website-page-editor.css?v=1.22.23','/article-preview-markdown.css?v=1.22.23']){const css=document.createElement('link');css.rel='stylesheet';css.href=href;css.dataset.pageEditor='true';document.head.append(css);}}
  const response=await fetch('/website-layout.json');if(!response.ok)throw Error('Website page layout could not be loaded.');
  const layout=await response.json();let state=await api('/api/website-content'),active=layout.pages[0],busy=false;
  let site=layout.previewOrigin||'';try{site=localStorage.getItem('rfd-public-website-url')||site;}catch{}
