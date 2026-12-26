@@ -1,5 +1,17 @@
 # RFD Board Hub
 
+## Canva and Nootion
+
+- For Canva, set `CANVA_CLIENT_ID`, `CANVA_CLIENT_SECRET`, and
+  `CANVA_REDIRECT_URI` in the Hub stack environment. Register the exact callback,
+  `https://hub.ragefordemocracy.com/api/canva/callback`, in the Canva app and enable
+  `design:meta:read`. Members authorize their own account from Marketing.
+  Authorization lasts for the current Hub session.
+- For Nootion, set `NOOTION_URL` to the instance URL, `NOOTION_API_KEY` to a
+  read-only token, and `NOOTION_PAGE_IDS` to a comma-separated list of up to 20
+  page IDs. Every signed-in Hub member can read the selected pages in Marketing
+  and Overview. Choose pages that can be shared with that audience.
+
 A private, self-hosted command center for Rage for Democracy board members. The first release combines:
 
 Version 1.17 adds a public-site volunteer portal without exposing Board Hub access. Board members publish opportunities and manage rosters from **Volunteers**; volunteers use `/volunteer.html` on the public website with a passwordless Resend sign-in link. Completed shifts can create existing volunteer-hour records automatically. Both stacks must share `WEBSITE_SIGNUP_TOKEN`; set `PUBLIC_WEBSITE_URL` when the site is not `https://ragefordemocracy.com`.

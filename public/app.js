@@ -25,7 +25,7 @@ if('serviceWorker' in navigator)addEventListener('load',()=>navigator.serviceWor
 async function api(path,options={}){const r=await fetch(path,{headers:{'content-type':'application/json'},...options});const d=await r.json().catch(()=>{throw Error(`Hub returned an unexpected response (HTTP ${r.status}). Reload the page and try again.`)});if(r.status===401){showLogin(true);throw Error(d.error)}if(!r.ok)throw Error(d.error||'Request failed');return d}
 const money=n=>new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(Number(n||0)), date=v=>v?new Date(`${v}T12:00:00`).toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'}):'No date';
 function showLogin(expired=false){document.querySelectorAll('dialog[open]').forEach(dialog=>dialog.close());document.querySelectorAll('dialog input[type="password"]').forEach(input=>input.value='');$('#login').classList.remove('hidden');$('#shell').classList.add('hidden');$('#login-error').textContent=expired?'Your session expired. Please sign in again.':''}function showShell(){ $('#login').classList.add('hidden');$('#shell').classList.remove('hidden') }
-async function boot(){const s=await api('/api/session'),version=`v${s.version||'unknown'}`;state.session=s;document.body.dataset.role=s.role||'viewer';document.body.dataset.canEdit=String(Boolean(s.permissions?.edit));document.title=`RFD Board Hub · ${version}`;const loginVersion=document.createElement('small');loginVersion.className='app-version login-version';loginVersion.textContent=version;$('#login-form').append(loginVersion);const sidebarVersion=document.createElement('small');sidebarVersion.className='app-version';sidebarVersion.textContent=version;$('.aside-foot').prepend(sidebarVersion);if(s.keycloak){const label=$('#login-form label');label.childNodes[0].textContent='Username';$('#login-form [name="name"]').autocomplete='username'}if(!s.authenticated)return showLogin();showShell();$('#member-name').innerHTML=`${esc(s.name)} <small class="role-badge">${esc(s.role||'viewer')}</small>`;settingsNav.hidden=!s.permissions?.admin;await loadHome()}
+async function boot(){const s=await api('/api/session'),version=`v${s.version||'unknown'}`;state.session=s;document.body.dataset.role=s.role||'viewer';document.body.dataset.canEdit=String(Boolean(s.permissions?.edit));document.title=`RFD Board Hub · ${version}`;const loginVersion=document.createElement('small');loginVersion.className='app-version login-version';loginVersion.textContent=version;$('#login-form').append(loginVersion);const sidebarVersion=document.createElement('small');sidebarVersion.className='app-version';sidebarVersion.textContent=version;$('.aside-foot').prepend(sidebarVersion);if(s.keycloak){const label=$('#login-form label');label.childNodes[0].textContent='Username';$('#login-form [name="name"]').autocomplete='username'}if(!s.authenticated)return showLogin();showShell();$('#member-name').innerHTML=`${esc(s.name)} <small class="role-badge">${esc(s.role||'viewer')}</small>`;settingsNav.hidden=!s.permissions?.admin;if(new URLSearchParams(location.search).get('workspace')==='marketing'){await loadHome();await openPage('marketing');}else await loadHome()}
 $('#login-form').addEventListener('submit',async e=>{e.preventDefault();const f=new FormData(e.currentTarget);try{await api('/api/login',{method:'POST',body:JSON.stringify(Object.fromEntries(f))});location.reload()}catch(x){$('#login-error').textContent=x.message}});$('#logout').onclick=async()=>{await api('/api/logout',{method:'POST'});showLogin()};
 $$('#nav button').forEach(b=>b.onclick=()=>openPage(b.dataset.page));async function openPage(name){$$('.page').forEach(x=>x.classList.toggle('active',x.id===`page-${name}`));$$('#nav button').forEach(x=>x.classList.toggle('active',x.dataset.page===name));$('aside').classList.remove('open');const titles={home:'Good work starts here.',boardroom:'Prepare, decide, and follow through.',living:'The event at a glance.',programs:'Keep every program organized.',transactions:'Plan and account for every dollar.',marketing:'Coordinate the message and measure results.',newsletter:'Shape the next issue.',volunteers:'Recognize every hour people give.',signup:'Welcome people into the movement.',website:'Keep the public website current.'};$('#page-title').textContent=titles[name];if(name==='home')await loadHome();if(name==='boardroom')await renderBoardRoom({api,esc,date});if(name==='programs')await renderPrograms({api,esc,date});if(name==='signup')await renderSignup({api,esc,date});if(name==='website')await renderWebsite({api,esc,date});if(name==='transactions'){await loadTransactions();await setupFinanceWorkspace({api,esc,date,money,editTransaction:id=>openModal('transaction',state.transactions.find(item=>item.id===id))})}if(name==='marketing')await loadMarketing();if(name==='newsletter')await loadNewsletters();if(name==='living')await loadService('living');if(name==='volunteers')await renderVolunteers({api,esc,date})}
 $('#menu').onclick=()=>$('aside').classList.toggle('open');
@@ -71,90 +71,50 @@ async function loadHome(){
  quickLink('Public website','https://ragefordemocracy.com','◎');
  quickLink('Knowledge base',d.overviewLinks?.notion,'▣');
  $('#refresh-overview').onclick=loadHome;
- const host=$('#overview-tasks');host.textContent='Loading Kaneo tasks…';
- const preview=$('#overview-preview'),taskDetails=$('#overview-task-details');
+ const preview=$('#overview-preview');
  preview.textContent='Loading Kaneo tasks…';
+ void renderConnectedLibrary($('#overview-docs'),'/api/nootion');
  try{
-  const {projects,accounts=[],error}=await api('/api/kaneo-work');
+  const {projects,matched,tasks,error}=await api('/api/kaneo-work');
   if(error)throw Error(error);
-  const tasks=projects.flatMap(project=>project.tasks.map(task=>({...task,project:project.title,link:`${project.url}?taskId=${encodeURIComponent(task.id)}`})));
   tasks.sort((a,b)=>(a.due_date||'9999').localeCompare(b.due_date||'9999'));
-  const options=(values)=>[...new Set(values)].sort().map(value=>`<option value="${esc(value)}">${esc(value)}</option>`).join('');
   const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Los_Angeles'}).format(new Date());
-  const overdue=task=>Boolean(task.due_date&&task.due_date.slice(0,10)<today);
-  const waiting=task=>/waiting[\s_-]+(on[\s_-]+|for[\s_-]+)?response/i.test(task.status||'');
-  host.innerHTML=`<div class="overview-filters"><label>Search tasks<input type="search" placeholder="Title, project, or owner"></label><label>Project<select><option value="">All projects</option>${options(tasks.map(task=>task.project))}</select></label><label>Assignee<select><option value="">All assignees</option>${options(tasks.flatMap(task=>task.owners.length?task.owners:['Unassigned']))}</select></label><label>Due<select><option value="">Any date</option><option value="overdue">Overdue</option><option value="undated">No due date</option></select></label></div><p class="overview-count muted" role="status"></p><div class="overview-task-list"></div>`;
-  const [search,project,owner,due]=host.querySelectorAll('input,select');
-  const preferenceKey='rfd.overview.kaneo.'+(state.session?.preferenceKey||'');
-  let preference={};
-  try{preference=JSON.parse(localStorage.getItem(preferenceKey)||'{}')||{};}catch{}
-  const choices=[...accounts];
-  if(preference.id&&!choices.some(account=>account.id===preference.id))choices.push({id:preference.id,name:preference.name||'Saved account'});
-  choices.sort((a,b)=>a.name.localeCompare(b.name)||String(a.id).localeCompare(String(b.id)));
-  const toolbar=document.createElement('div');
-  toolbar.className='overview-filters';
-  toolbar.innerHTML=`<label>Task view<select name="taskView"><option value="all">All Tasks</option><option value="mine">My Tasks</option></select></label><label>Your Kaneo account<select name="taskAccount"><option value="">Choose your account</option>${choices.map(account=>`<option value="${esc(account.id)}">${esc(account.name)}${choices.filter(other=>other.name===account.name).length>1?' ('+esc(String(account.id))+')':''}</option>`).join('')}</select></label>`;
-  host.prepend(toolbar);
-  const [view,account]=toolbar.querySelectorAll('select');
-  view.value=preference.view==='mine'||!preference.view&&preference.id?'mine':'all';
-  account.value=preference.id||'';
-  account.closest('label').hidden=view.value!=='mine';
-  for(const control of [view,account])control.addEventListener('change',()=>{
-   account.closest('label').hidden=view.value!=='mine';
-   try{localStorage.setItem(preferenceKey,JSON.stringify({view:view.value,id:account.value,name:choices.find(item=>item.id===account.value)?.name}));}catch{}
-   renderTasks();
-  });
-  function renderTasks(){
-   const list=host.querySelector('.overview-task-list');
-   const count=host.querySelector('.overview-count');
-   const scope=view.value==='mine'?tasks.filter(task=>task.ownerIds?.includes(account.value)):tasks;
-   summary.querySelector('[data-count="mine"] strong').textContent=account.value?tasks.filter(task=>task.ownerIds?.includes(account.value)).length:'—';
-   summary.querySelector('[data-count="overdue"] strong').textContent=scope.filter(overdue).length;
-   summary.querySelector('[data-count="waiting"] strong').textContent=scope.filter(waiting).length;
-   if(view.value==='mine'&&!account.value){
-    preview.textContent='Choose your Kaneo account under the task filters.';
-    count.textContent=choices.length?'Select your Kaneo account to see your assigned tasks.':'No assigned Kaneo accounts were found. Use All Tasks to see the workspace.';
-    list.replaceChildren();
-    return;
-   }
-   const query=search.value.trim().toLowerCase();
-  const attentionTasks=[...scope].sort((a,b)=>Number(overdue(b))-Number(overdue(a))||Number(waiting(b))-Number(waiting(a))||(a.due_date||'9999').localeCompare(b.due_date||'9999')).slice(0,4);
-  preview.innerHTML=attentionTasks.map(task=>`<a class="overview-preview-row" href="${esc(task.link)}" target="_blank" rel="noopener noreferrer"><span><strong>${esc(task.title)}</strong><small>${esc(task.project)} · ${esc(task.owners.join(', ')||'Unassigned')}</small></span><span class="overview-chip ${overdue(task)?'overview-overdue':''}">${overdue(task)?'Overdue':waiting(task)?'Waiting':task.due_date?esc(date(task.due_date.slice(0,10))):'Open'}</span></a>`).join('')||'<p class="muted">No open tasks.</p>';
-   const visible=scope.filter(task=>[task.title,task.project,...task.owners].join(' ').toLowerCase().includes(query)&&(!project.value||project.value===task.project)&&(!owner.value||(task.owners.length?task.owners:['Unassigned']).includes(owner.value))&&(!due.value||(due.value==='overdue'?overdue(task):due.value==='waiting'?waiting(task):!task.due_date)));
-   host.querySelector('.overview-count').textContent=`${visible.length} of ${scope.length} open tasks · ${scope.filter(overdue).length} overdue`;
-   host.querySelector('.overview-task-list').innerHTML=visible.map(task=>`<a class="overview-task" href="${esc(task.link)}" target="_blank" rel="noopener noreferrer"><div><strong>${esc(task.title)}</strong><small>${esc(task.project)}</small></div><span class="overview-chip">${esc(task.status.replaceAll('-',' '))}</span><span>${esc(task.owners.join(', ')||'Unassigned')}</span><span class="${overdue(task)?'overview-overdue':''}">${task.due_date?esc(date(task.due_date.slice(0,10))):'No due date'}</span></a>`).join('')||'<p class="muted">No tasks in this view match these filters.</p>';
+  summary.innerHTML=metric('My open tasks',matched?tasks.length:'—')+metric('My overdue tasks',matched?tasks.filter(t=>t.due_date&&t.due_date.slice(0,10)<today).length:'—')+metric('Active projects',projects.length);
+  preview.innerHTML=!matched?'<p class="muted">No unique Kaneo account matches your Hub name. Open Kaneo to check your assignments.</p>':tasks.map(task=>`<a class="overview-preview-row" href="${esc(task.url)}" target="_blank" rel="noopener noreferrer"><span><strong>${esc(task.title)}</strong><small>${esc(task.project)}</small></span><span class="overview-chip">${esc(task.due_date?date(task.due_date.slice(0,10)):task.status)}</span></a>`).join('')||'<p class="muted">No open tasks assigned to you.</p>';
+  projectList.innerHTML=projects.map(p=>`<div class="overview-project"><strong>${esc(p.title)}</strong><a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">Kaneo</a></div>`).join('')||'<p class="muted">No active projects.</p>';
+ }catch(error){preview.textContent=error.message;projectList.textContent='Projects unavailable.';}
+}
+async function renderConnectedLibrary(host,path){
+ if(!host)return;
+ host.textContent='Loading…';
+ try{
+  const data=await api(path);
+  if(!data.configured){host.textContent='This integration has not been configured.';return;}
+  const canva=path==='/api/canva';
+  host.replaceChildren();
+  if(canva){
+   const link=document.createElement('a');link.className='ui-button secondary';link.href='/api/canva/connect';link.textContent=data.connected?'Reconnect Canva':'Connect your Canva account';host.append(link);
   }
-  for(const control of [search,project,owner,due])control.addEventListener('input',renderTasks);
-  due.add(new Option('Waiting on response','waiting'));
-  const focusTasks=()=>{taskDetails.open=true;view.focus({preventScroll:true});taskDetails.scrollIntoView({block:'nearest'});};
-  summary.innerHTML=[['mine','My open tasks','—'],['all','All open tasks',tasks.length],['overdue','Overdue','—'],['waiting','Waiting on response','—']].map(([key,label,count])=>`<button type="button" class="overview-stat" data-count="${key}"><span>${label}</span><strong>${count}</strong></button>`).join('');
-  for(const button of summary.querySelectorAll('button'))button.onclick=()=>{
-   const key=button.dataset.count;
-   search.value=project.value=owner.value='';
-   due.value=['waiting','overdue'].includes(key)?key:'';
-   if(key==='all'||key==='mine'){view.value=key;view.dispatchEvent(new Event('change'));}
-   else renderTasks();
-   focusTasks();
-  };
-  projectList.innerHTML=projects.map((entry,index)=>{
-   const next=entry.tasks.map(task=>task.due_date?.slice(0,10)).filter(value=>value&&value>=today).sort()[0];
-   return `<div class="overview-project"><button type="button" data-project-index="${index}"><strong>${esc(entry.title)}</strong><small>${entry.tasks.length} open · ${entry.tasks.filter(overdue).length} overdue${next?' · Next '+esc(date(next)):''}</small></button><a href="${esc(entry.url)}" target="_blank" rel="noopener noreferrer">Kaneo</a></div>`;
-  }).join('')||'<p class="muted">No active projects.</p>';
-  for(const button of projectList.querySelectorAll('button'))button.onclick=()=>{
-   const title=projects[Number(button.dataset.projectIndex)].title;
-   if(!Array.from(project.options).some(option=>option.value===title))project.add(new Option(title,title));
-   search.value=owner.value=due.value='';project.value=title;view.value='all';
-   view.dispatchEvent(new Event('change'));focusTasks();
-  };
-  renderTasks();
- }catch(error){preview.textContent=error.message;host.replaceChildren();projectList.textContent='Projects unavailable.';}
+  if(data.error||data.partial||!data.items.length){
+   const note=document.createElement('p');note.textContent=data.error||(data.partial?'Some selected documents are unavailable.':'No items to show.');host.append(note);
+  }
+  for(const item of data.items){
+   if(canva){
+    try{const url=new URL(item.url);if(url.protocol!=='https:'||url.hostname!=='www.canva.com')continue;const link=document.createElement('a');link.className='overview-preview-row';link.href=url.href;link.target='_blank';link.rel='noopener noreferrer';link.textContent=item.title;host.append(link);}catch{}
+   }else{
+    const details=document.createElement('details'),label=document.createElement('summary'),copy=document.createElement('p');
+    label.textContent=item.title;copy.className='connected-document';details.append(label,copy);host.append(details);
+    details.addEventListener('toggle',async()=>{if(!details.open||copy.dataset.loaded)return;copy.textContent='Loading document…';try{const result=await api(path+'?page='+encodeURIComponent(item.id));if(result.error||!result.items.length)throw Error(result.error||'Document unavailable.');copy.textContent=result.items[0].markdown||'This document is empty.';copy.dataset.loaded='true';}catch(error){copy.textContent=error.message;}});
+   }
+  }
+ }catch(error){host.textContent=error.message;}
 }
 const metric=(label,value)=>`<div class="metric"><span>${label}</span><b>${value}</b></div>`;
 const transactionFees=item=>Array.isArray(item.fees)?item.fees.filter(x=>Number(x.amount)>0):(Number(item.processingFee)>0?[{provider:item.processor||'Other',type:'Processing fee',amount:Number(item.processingFee)}]:[]),feeTotal=item=>transactionFees(item).reduce((sum,x)=>sum+Number(x.amount||0),0);
 async function loadTransactions(){const [{items},{events}]=await Promise.all([api('/api/transactions'),api('/api/events')]);state.transactions=items;state.events=events||[];const isInKind=x=>x.type==='Income'&&x.contributionType&&x.contributionType!=='Cash',income=items.filter(x=>x.type==='Income'&&!isInKind(x)).reduce((s,x)=>s+ +x.amount,0),inKind=items.filter(isInKind).reduce((s,x)=>s+ +x.amount,0),expense=items.filter(x=>x.type==='Expense').reduce((s,x)=>s+ +x.amount,0);$('#finance-cards').innerHTML=metric('Cash income',money(income))+metric('Expenses',money(expense))+metric('In-kind support',money(inKind))+metric('Cash net',money(income-expense));$('#transactions-table').innerHTML=items.length?`<table><thead><tr><th>Date</th><th>Description</th><th>Event</th><th>Category</th><th>Form</th><th>Type</th><th>Amount / value</th><th>Fees</th><th>Receipt</th><th></th></tr></thead><tbody>${items.map(x=>`<tr><td>${date(x.date)}</td><td><b>${esc(x.description)}</b>${x.donor?`<small class="fee-summary">From ${esc(x.donor)}</small>`:''}${(x.reports||[]).length?`<small class="report-count">⚑ ${(x.reports||[]).length} report${x.reports.length===1?'':'s'}</small>`:''}</td><td>${esc(x.event||'—')}</td><td>${esc(x.category)}</td><td>${x.type==='Income'?`${esc(x.contributionType||'Cash')}${isInKind(x)&&x.inKindStatus?`<small class="fee-summary">${esc(x.inKindStatus)}</small>`:''}`:'—'}</td><td>${esc(x.type)}</td><td class="amount ${x.type}">${money(x.amount)}</td><td>${feeTotal(x)?`<b class="fee-cost">${money(feeTotal(x))}</b><small class="fee-summary">${transactionFees(x).length} charge${transactionFees(x).length===1?'':'s'}</small>`:'—'}</td><td>${x.receipt?`<a href="/api/transactions/${x.id}/receipt" target="_blank">View</a>`:'—'}</td><td><div class="row-actions">${state.session?.role==='viewer'?`<button class="report-flag" data-report-transaction="${x.id}" title="Report something that needs review" aria-label="Report ${esc(x.description)}">⚑</button>`:''}<button class="table-action" data-edit-transaction="${x.id}">Edit</button><button class="table-action danger" data-delete-transaction="${x.id}">Delete</button></div></td></tr>`).join('')}</tbody></table>`:'<div class="empty">No transactions yet. Add the first contribution or expense.</div>';$$('[data-report-transaction]').forEach(button=>button.onclick=async()=>{const item=state.transactions.find(x=>x.id===button.dataset.reportTransaction),message=await inputDialog({title:'Report this transaction',message:`Tell the finance team what looks off about “${item.description}”.`,label:'What needs review?',placeholder:'Amount, category, duplicate entry, missing receipt…',confirmLabel:'Send report'});if(!message)return;await api(`/api/transactions/${item.id}/reports`,{method:'POST',body:JSON.stringify({message})});await messageDialog({title:'Report sent',message:'The finance team can now see this transaction was flagged for review.'});await loadTransactions()});$$('[data-delete-transaction]').forEach(button=>button.onclick=async()=>{const item=state.transactions.find(x=>x.id===button.dataset.deleteTransaction);if(!item||!await confirmDialog({title:'Delete transaction?',message:`“${item.description}” will be permanently removed.`,confirmLabel:'Delete transaction',danger:true}))return;button.disabled=true;try{await api(`/api/transactions/${item.id}`,{method:'DELETE'});await loadTransactions();await loadHome()}catch(error){button.disabled=false;await messageDialog({title:'Could not delete transaction',message:error.message})}})}
 async function loadMarketing(){const {items}=await api('/api/marketing');state.marketing=items;const statuses=['Planned','In progress','Done'];$('#marketing-board').innerHTML=statuses.map(s=>`<div class="column"><h3>${s}</h3>${items.filter(x=>x.status===s).map(x=>`<div class="task"><b>${esc(x.title)}</b><p>${esc(x.channel||'General')}</p><small>${esc(x.owner||'Unassigned')} · ${date(x.due)}</small></div>`).join('')||'<p class="muted">Nothing here</p>'}</div>`).join('')}
 const transactionObserver=new MutationObserver(()=>{if(state.session?.role==='viewer')return;$$('#transactions-table tbody tr').forEach((row,index)=>{if(row.querySelector('[data-report-transaction],[data-report-any]'))return;const actions=row.querySelector('.row-actions'),item=state.transactions?.[index];if(actions&&item)actions.insertAdjacentHTML('afterbegin',`<button class="report-flag" data-report-any="${item.id}" title="Report something that needs review" aria-label="Report ${esc(item.description)}">⚑</button>`)})});transactionObserver.observe($('#transactions-table'),{childList:true,subtree:true});document.addEventListener('click',async event=>{const button=event.target.closest('[data-report-any]');if(!button)return;const item=state.transactions.find(x=>x.id===button.dataset.reportAny),message=await inputDialog({title:'Report this transaction',message:`Tell the finance team what looks off about “${item.description}”.`,label:'What needs review?',placeholder:'Amount, category, duplicate entry, missing receipt…',confirmLabel:'Send report'});if(!message)return;await api(`/api/transactions/${item.id}/reports`,{method:'POST',body:JSON.stringify({message})});await messageDialog({title:'Report sent',message:'The finance team can now see this transaction was flagged for review.'});await loadTransactions()});
-loadMarketing=()=>renderMarketingWorkspace({api,esc,date});
+loadMarketing=()=>Promise.all([renderMarketingWorkspace({api,esc,date}),renderConnectedLibrary($('#marketing-canva'),'/api/canva'),renderConnectedLibrary($('#marketing-docs'),'/api/nootion')]);
 async function loadNewsletters(){const {items}=await api('/api/newsletters');state.newsletters=items;$('#newsletter-list').innerHTML=items.length?items.map(x=>`<div class="issue"><div class="section-head"><div><h3>${esc(x.title)}</h3><p class="muted">Writer: ${esc(x.writer||'Unassigned')} · ${date(x.due)}</p></div><span class="pill">${esc(x.status)}</span></div><div class="issue-meta">${(x.sections||[]).map(s=>`<span class="pill">${esc(s.title)} · ${esc(s.status)}</span>`).join('')}</div></div>`).join(''):'<div class="empty">Start an issue and assign a writer.</div>'}
 loadNewsletters=()=>renderNewsletterDesk({api,esc,date});
 async function loadService(name){if(name==='living'){const legacy=$('#living-content');legacy.innerHTML='';legacy.hidden=true;await renderEventRegistrations({api,esc,date,openCommandCenter:async()=>{legacy.hidden=false;$('#event-signups-content').hidden=true;await renderLivingLoud({api,esc,money});legacy.insertAdjacentHTML('afterbegin','<button class="secondary event-home-back" type="button">← All events</button>');legacy.querySelector('.event-home-back').onclick=()=>loadService('living')}});return}const el=$(`#${name}-content`);el.innerHTML='<div class="service-state">Connecting…</div>';const r=await api('/api/insights');if(!r.configured)return el.innerHTML='<div class="service-state"><b>Connector not configured</b><p>Add Buffer in Settings.</p></div>';if(r.error)return el.innerHTML=`<div class="service-state"><b>Could not connect</b><p>${esc(r.error)}</p></div>`;const d=r.data,c=d.current||d;el.innerHTML=`<div class="cards">${metric('Posts',c.total_posts??c.post_count??0)}${metric('Engagements',c.total_engagements??0)}${metric('Engagement rate',`${c.engagement_rate??0}%`)}${metric('Cadence',c.posts_per_week??'—')}</div><article><h3>Top content</h3>${(c.posts||[]).slice(0,8).map(x=>`<div class="attention-row"><b>${esc((x.text||x.title||'Post').slice(0,100))}</b><span style="float:right">${x.engagements??''}</span></div>`).join('')||'<p class="muted">No post metrics returned.</p>'}</article>`}

@@ -92,6 +92,7 @@
 .overview-link-icon,.overview-link-arrow { color:var(--overview-muted,#62616b); }
 .overview-link-arrow { margin-left:auto; }
 @media(max-width:420px) { #overview-links { grid-template-columns:1fr; } }
+.connected-document { white-space:pre-wrap; overflow-wrap:anywhere; max-height:28rem; overflow:auto; }
 
 /* Workspace theme and wide Overview rails. */
 .shell:has(#page-home.active) main > header > #overview-theme { flex:none; }

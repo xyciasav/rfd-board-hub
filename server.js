@@ -130,6 +130,62 @@ async function api(req,res,url){
  if(url==='/api/login'&&req.method==='POST'){const b=await body(req),enteredPassword=String(b.password||''),bootstrapAllowed=process.env.ALLOW_BOARD_PASSWORD_LOGIN!=='false';let identity;if(db.integrations.keycloak.enabled&&!(bootstrapAllowed&&passwordOk(enteredPassword))){try{identity=await keycloakLogin(clean(b.name),enteredPassword)}catch(e){return json(res,401,{error:e.message})}}else{if(!configured())return json(res,503,{error:'Set BOARD_PASSWORD before inviting board members.'});if(!passwordOk(enteredPassword))return json(res,401,{error:'That password was not accepted.'});identity={name:clean(b.name)||'Board administrator',at:Date.now(),bootstrap:true}}const sid=randomBytes(32).toString('hex');sessions.set(sid,identity);res.setHeader('set-cookie',`rfd_session=${sid}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200${secureRequest(req)?'; Secure':''}`);return json(res,200,{ok:true})}
  if(url==='/api/logout'&&req.method==='POST'){sessions.delete(cookies(req).rfd_session);res.setHeader('set-cookie','rfd_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0');return json(res,200,{ok:true})}
  const user=requireAuth(req,res);if(!user)return;
+ if(req.method==='GET'&&url==='/api/nootion'){
+  const {NOOTION_URL:base,NOOTION_API_KEY:key,NOOTION_PAGE_IDS:ids}=process.env;
+  if(!base||!key||!ids)return json(res,200,{configured:false,items:[]});
+  try{
+   const origin=new URL(base);
+   if(!['https:','http:'].includes(origin.protocol)||origin.username||origin.password)throw Error();
+   const allowed=[...new Set(ids.split(',').map(id=>id.trim()).filter(Boolean))].slice(0,20);
+   const selected=new URL(req.url,'http://localhost').searchParams.get('page');
+   if(selected&&!allowed.includes(selected))return json(res,404,{error:'Document not found.'});
+   const results=await Promise.allSettled((selected?[selected]:allowed).map(async id=>{
+    const data=await fetchJson(new URL('/api/pages/'+encodeURIComponent(id)+'/content',origin),{headers:{Authorization:'Bearer '+key},redirect:'error'},'Nootion');
+    if(typeof data.title!=='string')throw Error();
+    return {id,title:data.title,...(selected?{markdown:String(data.markdown||'').slice(0,100000)}:{})};
+   }));
+   const items=results.filter(result=>result.status==='fulfilled').map(result=>result.value);
+   if(!items.length&&allowed.length)return json(res,200,{configured:true,items,error:'Nootion could not read the selected documents. Check the page IDs and token access.'});
+   return json(res,200,{configured:true,items,partial:items.length<results.length});
+  }catch{return json(res,200,{configured:true,items:[],error:'Could not connect to Nootion.'});}
+ }
+ if(req.method==='GET'&&['/api/canva','/api/canva/connect','/api/canva/callback'].includes(url)){
+  const {CANVA_CLIENT_ID:clientId,CANVA_CLIENT_SECRET:secret,CANVA_REDIRECT_URI:redirect}=process.env;
+  const configured=Boolean(clientId&&secret&&redirect);
+  if(!configured)return json(res,200,{configured:false,items:[]});
+  const current=session(req);
+  if(!current)return json(res,401,{error:'Sign in to connect Canva.'});
+  const tokenRequest=async fields=>{
+   const token=await fetchJson('https://api.canva.com/rest/v1/oauth/token',{
+    method:'POST',headers:{Authorization:'Basic '+Buffer.from(clientId+':'+secret).toString('base64'),'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(fields)
+   },'Canva');
+   if(!token.access_token)throw Error();
+   return {access:token.access_token,refresh:token.refresh_token||fields.refresh_token,expires:Date.now()+Number(token.expires_in||0)*1000};
+  };
+  try{
+   if(url.endsWith('/connect')){
+    const verifier=randomBytes(48).toString('base64url'),state=randomBytes(32).toString('base64url');
+    current.canvaFlow={verifier,state,expires:Date.now()+600000};
+    const authorization=new URL('https://www.canva.com/api/oauth/authorize');
+    authorization.search=new URLSearchParams({client_id:clientId,response_type:'code',redirect_uri:redirect,scope:'design:meta:read',state,code_challenge_method:'S256',code_challenge:createHash('sha256').update(verifier).digest('base64url')});
+    res.writeHead(302,{location:authorization.href,'cache-control':'no-store'});return res.end();
+   }
+   if(url.endsWith('/callback')){
+    const query=new URL(req.url,'http://localhost').searchParams,flow=current.canvaFlow;
+    if(!flow||flow.expires<Date.now()||query.get('state')!==flow.state||!query.get('code'))return json(res,400,{error:'Canva authorization expired or was cancelled. Start again from Marketing.'});
+    delete current.canvaFlow;
+    current.canva=await tokenRequest({grant_type:'authorization_code',code:query.get('code'),redirect_uri:redirect,code_verifier:flow.verifier});
+    res.writeHead(303,{location:'/?workspace=marketing','cache-control':'no-store'});return res.end();
+   }
+   if(!current.canva)return json(res,200,{configured:true,connected:false,items:[]});
+   if(current.canva.expires<=Date.now()+30000){
+    current.canvaRefresh??=tokenRequest({grant_type:'refresh_token',refresh_token:current.canva.refresh}).then(token=>current.canva=token).finally(()=>{delete current.canvaRefresh;});
+    await current.canvaRefresh;
+   }
+   const data=await fetchJson('https://api.canva.com/rest/v1/designs?sort_by=modified_descending',{headers:{Authorization:'Bearer '+current.canva.access}},'Canva');
+   return json(res,200,{configured:true,connected:true,items:(data.items||[]).slice(0,12).map(item=>({title:item.title||'Untitled design',url:item.urls?.edit_url}))});
+  }catch{return json(res,200,{configured:true,connected:Boolean(current.canva),items:[],error:'Canva could not load. Reconnect from Marketing to try again.'});}
+ }
  if(url==='/api/integrations'&&!requireRole(user,'admin',res))return;
  const viewerReport=req.method==='POST'&&(/^\/api\/transactions\/[^/]+\/reports$/.test(url)||url==='/api/signups');
  if(req.method!=='GET'&&!viewerReport&&!requireRole(user,'editor',res))return;
@@ -166,7 +222,18 @@ async function api(req,res,url){
  const lobbyingDoc=url.match(/^\/api\/lobbying\/([^/]+)\/documents(?:\/([^/]+))?(\/(?:download|view))?$/);if(lobbyingDoc){const record=db.lobbying.find(x=>x.id===lobbyingDoc[1]);if(!record)return json(res,404,{error:'Lobbying record not found'});record.documents=Array.isArray(record.documents)?record.documents:[];if(req.method==='POST'&&!lobbyingDoc[2]){const b=await body(req),mimeType=clean(b.mime).toLowerCase(),allowed={'application/pdf':'.pdf','image/jpeg':'.jpg','image/png':'.png','image/webp':'.webp','application/vnd.openxmlformats-officedocument.wordprocessingml.document':'.docx'};if(!allowed[mimeType])return json(res,400,{error:'Documents must be PDF, JPG, PNG, WebP, or DOCX'});const encoded=String(b.data||'').replace(/^data:[^;]+;base64,/,'');const bytes=Buffer.from(encoded,'base64');if(!bytes.length||bytes.length>20_000_000)return json(res,400,{error:'Document must be 20 MB or smaller'});const document={id:id(),name:clean(b.name).slice(0,180),mime:mimeType,size:bytes.length,uploadedAt:new Date().toISOString(),uploadedBy:user.name};document.stored=`${record.id}-${document.id}${allowed[mimeType]}`;await mkdir(join(DATA,'lobbying-documents'),{recursive:true});await writeFile(join(DATA,'lobbying-documents',document.stored),bytes);record.documents.unshift(document);audit(user,'lobbying.document',document.name);await save();return json(res,201,document)}const document=record.documents.find(x=>x.id===lobbyingDoc[2]);if(!document)return json(res,404,{error:'Lobbying document not found'});if(req.method==='DELETE'){await unlink(join(DATA,'lobbying-documents',document.stored)).catch(()=>{});record.documents=record.documents.filter(x=>x.id!==document.id);audit(user,'lobbying.document.delete',document.name);await save();return json(res,200,{ok:true})}if(req.method==='GET'&&lobbyingDoc[3]){try{const bytes=await readFile(join(DATA,'lobbying-documents',document.stored)),inline=lobbyingDoc[3]==='/view'&&(document.mime==='application/pdf'||document.mime.startsWith('image/'));res.writeHead(200,{'content-type':document.mime,'content-length':bytes.length,'content-disposition':`${inline?'inline':'attachment'}; filename="${document.name.replace(/["\\]/g,'_')}"`,'cache-control':'private, no-store','x-content-type-options':'nosniff'});return res.end(bytes)}catch{return json(res,404,{error:'Lobbying document file is missing'})}}return json(res,405,{error:'Method not allowed'})}
  const grantLetter=url.match(/^\/api\/grants\/([^/]+)\/letters(?:\/([^/]+))?(\/(?:download|view))?$/);if(grantLetter){const grant=db.grants.find(x=>x.id===grantLetter[1]);if(!grant)return json(res,404,{error:'Grant not found'});grant.letters=Array.isArray(grant.letters)?grant.letters:[];if(req.method==='POST'&&!grantLetter[2]){const b=await body(req),mimeType=clean(b.mime).toLowerCase(),allowed={'application/pdf':'.pdf','application/vnd.openxmlformats-officedocument.wordprocessingml.document':'.docx'};if(!allowed[mimeType])return json(res,400,{error:'Letters of intent must be PDF or DOCX'});const bytes=Buffer.from(String(b.data||'').replace(/^data:[^;]+;base64,/,''),'base64');if(!bytes.length||bytes.length>20_000_000)return json(res,400,{error:'Letter must be 20 MB or smaller'});const letter={id:id(),name:clean(b.name).slice(0,180),mime:mimeType,size:bytes.length,uploadedAt:new Date().toISOString(),uploadedBy:user.name};letter.stored=`${grant.id}-${letter.id}${allowed[mimeType]}`;await mkdir(join(DATA,'grant-letters'),{recursive:true});await writeFile(join(DATA,'grant-letters',letter.stored),bytes);grant.letters.unshift(letter);audit(user,'grants.letter',letter.name);await save();return json(res,201,letter)}const letter=grant.letters.find(x=>x.id===grantLetter[2]);if(!letter)return json(res,404,{error:'Letter of intent not found'});if(req.method==='DELETE'){await unlink(join(DATA,'grant-letters',letter.stored)).catch(()=>{});grant.letters=grant.letters.filter(x=>x.id!==letter.id);audit(user,'grants.letter.delete',letter.name);await save();return json(res,200,{ok:true})}if(req.method==='GET'&&grantLetter[3]){const bytes=await readFile(join(DATA,'grant-letters',letter.stored));res.writeHead(200,{'content-type':letter.mime,'content-length':bytes.length,'content-disposition':`${grantLetter[3]==='/view'&&letter.mime==='application/pdf'?'inline':'attachment'}; filename="${letter.name.replace(/["\\]/g,'_')}"`,'cache-control':'private, no-store'});return res.end(bytes)}return json(res,405,{error:'Method not allowed'})}
  if(url==='/api/kaneo-work'&&req.method==='GET'){
-  try{const projects=await kaneoProjects();return json(res,200,{accounts:[...new Map(projects.flatMap(project=>project.tasks.flatMap(task=>task.assignees)).filter(person=>person.id&&(person.name||person.username)).map(person=>[person.id,{id:person.id,name:person.name||person.username}])).values()],projects:projects.map(({title,url,tasks})=>({title,url,tasks:tasks.filter(t=>!t.done).map(({id,title,status,due_date,assignees})=>({id,title,status,due_date,ownerIds:assignees.map(person=>person.id).filter(Boolean),owners:assignees.map(person=>person.name||person.username).filter(Boolean)}))}))});}
+  try{
+   const projects=await kaneoProjects();
+   const normalize=value=>String(value||'').normalize('NFKC').trim().replace(/\s+/g,' ').toLowerCase();
+   const displayName=normalize(user.name);
+   const matches=new Set(projects.flatMap(project=>project.tasks.flatMap(task=>task.assignees))
+    .filter(person=>person.id&&displayName&&normalize(person.name||person.username)===displayName).map(person=>person.id));
+   const matched=matches.size===1,owner=[...matches][0];
+   const tasks=matched?projects.flatMap(project=>project.tasks
+    .filter(task=>!task.done&&task.assignees.some(person=>person.id===owner))
+    .map(({id,title,status,due_date})=>({title,status,due_date,project:project.title,url:project.url+'?taskId='+encodeURIComponent(id)}))):[];
+   return json(res,200,{matched,tasks,projects:projects.map(({title,url})=>({title,url}))});
+  }
   catch(error){return json(res,200,{projects:[],error:error.message});}
  }
  if(url==='/api/dashboard'&&req.method==='GET'){const isInKind=x=>x.type==='Income'&&x.contributionType&&x.contributionType!=='Cash',income=db.transactions.filter(x=>x.type==='Income'&&!isInKind(x)).reduce((s,x)=>s+Number(x.amount||0),0),inKind=db.transactions.filter(isInKind).reduce((s,x)=>s+Number(x.amount||0),0),expenses=db.transactions.filter(x=>x.type==='Expense').reduce((s,x)=>s+Number(x.amount||0),0);return json(res,200,{finance:{income,inKind,expenses,balance:income-expenses,count:db.transactions.length},marketing:{open:db.marketing.filter(x=>x.status!=='Done').length,total:db.marketing.length},newsletters:{active:db.newsletters.filter(x=>x.status!=='Published').length},upcoming:(db.websiteContent.published.events||[]).filter(e=>e.visible!==false&&e.date?.slice(0,10)>=new Date().toISOString().slice(0,10)).sort((a,b)=>a.date.localeCompare(b.date)).slice(0,5).map(({title,date})=>({title,date})),overviewLinks:{notion:db.integrations.donations.notionUrl||''},activity:db.activity.slice(0,8)})}
