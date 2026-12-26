@@ -119,7 +119,12 @@ async function marketingTasks(){
  const c=db.integrations.kaneo;
  if(!c.url||!c.token||!c.project)return {configured:false,tasks:[]};
  const projects=await kaneoProjects();
- return {configured:true,tasks:projects.filter(p=>/^(night of the living loud|rage for democracy)$/i.test(p.title)).flatMap(p=>p.tasks.filter(t=>t.labels.some(label=>/marketing|advertising/i.test(label.title))).map(t=>({...t,project:p.title,url:p.url,dueDate:t.due_date,labels:t.labels.map(label=>label.title)})))};
+ const marketing=/marketing|communications|advertising/i;
+ const tasks=projects.flatMap(project=>project.tasks
+  .filter(task=>!task.done&&(marketing.test(project.title)||task.labels.some(label=>marketing.test(label.title))))
+  .map(task=>({title:task.title,project:project.title,assignees:task.assignees.map(person=>person.name||person.username).filter(Boolean),dueDate:task.due_date,url:project.url+'?taskId='+encodeURIComponent(task.id)})));
+ tasks.sort((a,b)=>(a.dueDate||'9999').localeCompare(b.dueDate||'9999'));
+ return {configured:true,tasks};
 }
 async function draftDonationLetter(payload,maxWords=220){const base=String(process.env.RFD_WRITER_URL||'').replace(/\/$/,'');if(!base)throw Error('Set RFD_WRITER_URL so the Hub can write the letter with the Rage assistant');const prompt=`Write a polished donation or sponsorship request letter for Rage for Democracy.\nRecipient/business: ${clean(payload.businessName)}\nPurpose: ${clean(payload.purpose)}\nEvent: ${clean(payload.eventName||payload.event_name)}\nEvent date: ${clean(payload.eventDate||payload.event_date)}\nSigner: ${clean(payload.signerName)}\nNotes: ${clean(payload.body).slice(0,1200)}\n\nThe complete letter must fit on one branded US Letter page. Keep it under ${maxWords} words including the greeting, closing, and signature. Prioritize the request and strongest supplied details; condense or omit secondary material. Use a professional, persuasive, community-focused voice. Include a greeting, clear request, why the support matters, and a gracious closing signed exactly as ${clean(payload.signerName)}. Do not invent contact information, titles, tax claims, statistics, or benefits not supplied. Return only the finished letter body in plain text. Do not call tools.`;let response;try{response=await fetch(`${base}/chat/completions`,{method:'POST',headers:{'Content-Type':'application/json',...(process.env.RFD_WRITER_TOKEN?{Authorization:`Bearer ${process.env.RFD_WRITER_TOKEN}`}:{})},body:JSON.stringify({model:process.env.RFD_WRITER_MODEL||'rage-assistant',stream:false,messages:[{role:'user',content:prompt}],temperature:.3}),signal:AbortSignal.timeout(180000)})}catch(error){throw Error(`Could not reach Rage writer at ${base}${error.cause?.code?` (${error.cause.code})`:''}`)}const data=await response.json().catch(()=>({}));if(!response.ok)throw Error(data.error?.message||data.error||`Rage writer returned ${response.status}`);const text=clean(data.choices?.[0]?.message?.content);if(!text)throw Error('Rage writer returned no letter text');return text}
 async function generateDonationPdf(base,payload,letter){const response=await fetch(`${base}/generate-donation-letter`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...payload,body:letter,recipient_name:payload.businessName,sender_name:payload.signerName,name:payload.signerName,post_to_outline:false,attach_pdf:false,one_page:true,max_pages:1,fit_to_page:true}),signal:AbortSignal.timeout(300000)});if(!response.ok)throw Error(`PDF generator returned ${response.status}: ${(await response.text()).slice(0,300)}`);const type=response.headers.get('content-type')||'';let bytes;if(type.includes('application/pdf'))bytes=Buffer.from(await response.arrayBuffer());else{const result=await response.json(),encoded=result.pdf_base64||result.pdfBase64,source=result.pdf_url||result.download_url||result.url||result.pdfUrl;if(encoded)bytes=Buffer.from(String(encoded).replace(/^data:[^;]+;base64,/,''),'base64');else if(source){const pdfResponse=await fetch(new URL(source,`${base}/`),{signal:AbortSignal.timeout(300000)});if(!pdfResponse.ok)throw Error(`Generated PDF download returned ${pdfResponse.status}`);bytes=Buffer.from(await pdfResponse.arrayBuffer())}else throw Error('PDF generator did not return a downloadable PDF')}if(!bytes?.length)throw Error('PDF generator returned an empty file');return bytes}
@@ -150,7 +155,15 @@ async function api(req,res,url){
    const results=await Promise.allSettled((selected?[selected]:allowed).map(async id=>{
     const data=await fetchJson(new URL('/api/pages/'+encodeURIComponent(id)+'/content',origin),{headers:{Authorization:'Bearer '+key},redirect:'error'},'Nootion');
     if(typeof data.title!=='string')throw Error();
-    return {id,title:data.title,...(selected?{markdown:String(data.markdown||'').slice(0,100000)}:{})};
+    const url=new URL('/page/'+encodeURIComponent(id),origin).href;
+    const links=[];
+    for(const match of String(data.markdown||'').matchAll(/^\s*\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)\s*$/gm)){
+     if(!URL.canParse(match[2]))continue;
+     const target=new URL(match[2]);
+     if(target.origin===origin.origin&&/^\/page\/[a-z0-9-]+\/?$/i.test(target.pathname)&&!target.username&&!target.password&&match[1].trim().toLowerCase()!=='untitled')links.push({title:match[1].trim(),url:target.href});
+     if(links.length>=8)break;
+    }
+    return {id,title:data.title,url,links,...(selected?{markdown:String(data.markdown||'').slice(0,100000)}:{})};
    }));
    const items=results.filter(result=>result.status==='fulfilled').map(result=>result.value);
    if(!items.length&&allowed.length)return json(res,200,{configured:true,items,error:'Nootion could not read the selected documents. Check the page IDs and token access.'});
@@ -193,7 +206,7 @@ async function api(req,res,url){
     await current.canvaRefresh;
    }
    const data=await fetchJson('https://api.canva.com/rest/v1/designs?sort_by=modified_descending',{headers:{Authorization:'Bearer '+current.canva.access}},'Canva');
-   return json(res,200,{configured:true,connected:true,items:(data.items||[]).slice(0,12).map(item=>({title:item.title||'Untitled design',url:item.urls?.edit_url}))});
+   return json(res,200,{configured:true,connected:true,items:(data.items||[]).slice(0,12).map(item=>({title:item.title||'Untitled design',url:item.urls?.edit_url,thumbnail:item.thumbnail?.url}))});
   }catch{return json(res,200,{configured:true,connected:Boolean(current.canva),items:[],error:'Canva could not load. Reconnect from Marketing to try again.'});}
  }
  if(url==='/api/integrations'&&!requireRole(user,'admin',res))return;
@@ -276,6 +289,6 @@ async function api(req,res,url){
  return json(res,404,{error:'Not found'});
 }
 const mime={'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8','.svg':'image/svg+xml','.webmanifest':'application/manifest+json'};
-const server=http.createServer(async(req,res)=>{try{const url=new URL(req.url,'http://localhost').pathname;if(url==='/health')return json(res,200,{ok:true,service:'rfd-board-hub',version:APP_VERSION});if(url.startsWith('/api/'))return await api(req,res,url);const path=join(PUBLIC,url==='/'?'index.html':url);if(!path.startsWith(PUBLIC))return json(res,403,{error:'Forbidden'});const data=await readFile(path);res.writeHead(200,{'content-type':mime[extname(path)]||'application/octet-stream','cache-control':'no-cache, no-store, must-revalidate','cdn-cache-control':'no-store','cloudflare-cdn-cache-control':'no-store','expires':'0','x-content-type-options':'nosniff','content-security-policy':"default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; frame-ancestors 'none'"});res.end(data)}catch(e){if(e.code==='ENOENT')json(res,404,{error:'Not found'});else{console.error(e);json(res,500,{error:'Unexpected server error'})}}});
+const server=http.createServer(async(req,res)=>{try{const url=new URL(req.url,'http://localhost').pathname;if(url==='/health')return json(res,200,{ok:true,service:'rfd-board-hub',version:APP_VERSION});if(url.startsWith('/api/'))return await api(req,res,url);const path=join(PUBLIC,url==='/'?'index.html':url);if(!path.startsWith(PUBLIC))return json(res,403,{error:'Forbidden'});const data=await readFile(path);res.writeHead(200,{'content-type':mime[extname(path)]||'application/octet-stream','cache-control':'no-cache, no-store, must-revalidate','cdn-cache-control':'no-store','cloudflare-cdn-cache-control':'no-store','expires':'0','x-content-type-options':'nosniff','content-security-policy':"default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data: https://*.canva.com; frame-ancestors 'none'"});res.end(data)}catch(e){if(e.code==='ENOENT')json(res,404,{error:'Not found'});else{console.error(e);json(res,500,{error:'Unexpected server error'})}}});
 if(process.env.NODE_ENV!=='test')server.listen(PORT,()=>console.log(`RFD Board Hub listening on http://localhost:${PORT}`));
 export {server,passwordOk,summarizeAggregate,secureRequest,keycloakRole,brandedSender};
