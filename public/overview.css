@@ -160,6 +160,13 @@
 #shell #nav button { width:100%; text-align:left; justify-content:flex-start; padding-inline:14px; }
 #shell aside button::before,#shell aside button::after { content:none; }
 #shell main > header #menu { order:-1; flex:none; }
+.canva-settings { margin-top:16px; }
+.canva-settings summary { color:var(--muted); cursor:pointer; font-size:.85rem; }
+.canva-settings .ui-button { margin-top:8px; }
+@media(max-width:850px) {
+ #shell main > header { background:var(--paper); color:var(--ink); }
+ #shell #page-home > .overview-header { position:static; z-index:auto; background:transparent; color:var(--ink); }
+}
 :root[data-hub-theme="dark"] .shell :is(.asset-card,.asset-info,.wpe-pages button,.wpe-past-events,.wpe-past-events .wpe-collection-item) {
  background:var(--card); color:var(--ink); border-color:var(--line);
 }

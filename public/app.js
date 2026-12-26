@@ -81,7 +81,8 @@ async function loadHome(){
   tasks.sort((a,b)=>(a.due_date||'9999').localeCompare(b.due_date||'9999'));
   const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Los_Angeles'}).format(new Date());
   summary.innerHTML=metric('My open tasks',matched?tasks.length:'—')+metric('My overdue tasks',matched?tasks.filter(t=>t.due_date&&t.due_date.slice(0,10)<today).length:'—')+metric('Active projects',projects.length);
-  preview.innerHTML=!matched?'<p class="muted">No unique Kaneo account matches your Hub name. Open Kaneo to check your assignments.</p>':tasks.map(task=>`<a class="overview-preview-row" href="${esc(task.url)}" target="_blank" rel="noopener noreferrer"><span><strong>${esc(task.title)}</strong><small>${esc(task.project)}</small></span><span class="overview-chip">${esc(task.due_date?date(task.due_date.slice(0,10)):task.status)}</span></a>`).join('')||'<p class="muted">No open tasks assigned to you.</p>';
+  const actionable=tasks.filter(task=>!/\b(?:waiting|awaiting|blocked|on hold)\b/i.test(String(task.status||'').replace(/[-_]+/g,' ')));
+  preview.innerHTML=!matched?'<p class="muted">No unique Kaneo account matches your Hub name. Open Kaneo to check your assignments.</p>':actionable.map(task=>`<a class="overview-preview-row" href="${esc(task.url)}" target="_blank" rel="noopener noreferrer"><span><strong>${esc(task.title)}</strong><small>${esc(task.project)}</small></span><span class="overview-chip">${esc(task.due_date?date(task.due_date.slice(0,10)):task.status)}</span></a>`).join('')||'<p class="muted">No tasks need your attention right now.</p>';
   projectList.innerHTML=projects.map(p=>`<div class="overview-project"><strong>${esc(p.title)}</strong><a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">Kaneo</a></div>`).join('')||'<p class="muted">No active projects.</p>';
  }catch(error){preview.textContent=error.message;projectList.textContent='Projects unavailable.';}
 }
@@ -93,9 +94,6 @@ async function renderConnectedLibrary(host,path){
   if(!data.configured){host.textContent='This integration has not been configured.';return;}
   const canva=path==='/api/canva';
   host.replaceChildren();
-  if(canva){
-   const link=document.createElement('a');link.className='ui-button secondary';link.href='/api/canva/connect';link.textContent=data.connected?'Reconnect Canva':'Connect your Canva account';host.append(link);
-  }
   if(data.error||data.partial||!data.items.length){
    const note=document.createElement('p');note.textContent=data.error||(data.partial?'Some selected documents are unavailable.':'No items to show.');host.append(note);
   }
@@ -121,6 +119,17 @@ async function renderConnectedLibrary(host,path){
      if(link&&!Array.from(cards.querySelectorAll('a')).some(existing=>existing.href===link.href))cards.append(link);
     }
    }
+  }
+  if(canva){
+   const settings=document.createElement('details'),label=document.createElement('summary'),link=document.createElement('a');
+   settings.className='canva-settings';
+   settings.open=!data.connected;
+   label.textContent='Canva settings';
+   link.className='ui-button secondary';
+   link.href='/api/canva/connect';
+   link.textContent=data.connected?'Reconnect Canva':'Connect your Canva account';
+   settings.append(label,link);
+   host.append(settings);
   }
  }catch(error){host.textContent=error.message;}
 }
@@ -170,8 +179,6 @@ async function loadMarketingPerformance(){
   const warning=document.createElement('small');warning.textContent=traffic.warning;
   $('#marketing-traffic').append(warning);
  }
- const dashboardLink=connectedCard({title:'Open connected Umami site',url:traffic?.dashboardUrl},'Website analytics');
- if(dashboardLink)$('#marketing-traffic').append(dashboardLink);
  const points=(traffic?.trend||[]).filter(point=>point.date&&point.views!=null);
  renderTrafficChart($('#marketing-trend'),points,traffic?.pageviews);
  const topPosts=[...(social?.data?.current?.posts||[])].sort((a,b)=>b.derivedEngagements-a.derivedEngagements).slice(0,4).map(post=>({title:String(post.text||'Social post').slice(0,100),label:`${post.platform||'Social'} · ${number(post.derivedEngagements)} engagements`,url:post.externalLink}));
