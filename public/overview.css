@@ -163,9 +163,69 @@
 .canva-settings { margin-top:16px; }
 .canva-settings summary { color:var(--muted); cursor:pointer; font-size:.85rem; }
 .canva-settings .ui-button { margin-top:8px; }
+#page-home { --tasks-accent:#4f86db; --overdue-accent:#d65564; --projects-accent:#22977f; }
+#page-home[data-theme="dark"] { --tasks-accent:#8ab8ff; --overdue-accent:#ff9ba8; --projects-accent:#83ddc1; }
+#page-home > .overview-header {
+ padding:16px 18px;
+ border-inline-start:3px solid var(--tasks-accent);
+ border-radius:10px;
+ background:linear-gradient(105deg,color-mix(in srgb,var(--tasks-accent) 15%,var(--card)),var(--card));
+}
+#shell #page-home > .overview-header { background:linear-gradient(105deg,color-mix(in srgb,var(--tasks-accent) 15%,var(--card)),var(--card)); }
+#page-home #summary > :nth-child(1) { --metric-accent:var(--tasks-accent); }
+#page-home #summary > :nth-child(2) { --metric-accent:var(--overdue-accent); }
+#page-home #summary > :nth-child(3) { --metric-accent:var(--projects-accent); }
+#page-home #summary > .metric {
+ border-top:3px solid var(--metric-accent);
+ background:color-mix(in srgb,var(--metric-accent) 8%,var(--card));
+}
+#page-home .overview-events { border-top:3px solid #db8757; }
+#page-home .overview-quick { border-top:3px solid #9b7cdb; }
+#page-home .overview-activity { border-top:3px solid var(--projects-accent); }
+#page-home .overview-preview-row::before { background:var(--tasks-accent); }
+#page-home .overview-preview-row:hover { background:color-mix(in srgb,var(--tasks-accent) 9%,transparent); }
+
+.marketing-overview { grid-template-columns:minmax(0,1fr); gap:24px; }
+.marketing-jump { display:flex; flex-wrap:wrap; gap:8px; }
+.marketing-jump a {
+ padding:8px 12px; text-decoration:none; color:var(--ink); background:var(--card);
+ border:1px solid var(--line); border-radius:8px; font-size:.86rem; font-weight:650;
+}
+.marketing-jump a:is(:hover,:focus-visible) { border-color:var(--area-accent,#9b7cdb); }
+.marketing-area { min-width:0; display:grid; gap:12px; }
+.marketing-area :is(h3[id],#insights-content) { scroll-margin-top:100px; }
+#page-marketing .marketing-area > h3 { font-size:1.25rem; margin:0; }
+.marketing-area > h3::before,.marketing-social .insights-hero h2::before {
+ content:""; display:inline-block; width:8px; height:8px; border-radius:50%;
+ background:var(--area-accent); margin-inline-end:9px; vertical-align:middle;
+}
+.marketing-web { --area-accent:#558df2; grid-template-columns:minmax(0,2fr) minmax(0,1fr); align-items:start; }
+.marketing-web > :is(h3,.marketing-kpis) { grid-column:1/-1; }
+.marketing-web .marketing-wide { grid-column:auto; }
+.marketing-web .marketing-kpis article { border-top-color:var(--area-accent); }
+.marketing-social { --area-accent:#df79ae; }
+.marketing-production { --area-accent:#50b39a; }
+.marketing-production-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; align-items:start; }
+.marketing-social .insights-hero {
+ background:var(--card); color:var(--ink); border:1px solid var(--line);
+ border-top:3px solid var(--area-accent); padding:16px; border-radius:12px; align-items:center;
+}
+.marketing-social .insights-hero h2 { font-family:inherit; font-size:1.2rem; font-weight:750; line-height:1.25; margin:0; }
+.marketing-social .insights-controls { flex-wrap:wrap; }
+.marketing-social .insight-metrics article.primary { border-top:3px solid var(--area-accent); }
+.marketing-social .insight-metrics article > b { font-family:inherit; }
+.marketing-social .insight-panel { background:var(--card); min-width:0; }
+.marketing-social .insight-panel h3 { font-family:inherit; }
+.marketing-social .insight-panel > header { position:static; background:transparent; margin-bottom:14px; }
+.marketing-social .platforms article > p { grid-template-columns:repeat(auto-fit,minmax(85px,1fr)); gap:8px; }
+.marketing-social .ranked aside { position:static; width:auto; height:auto; color:inherit; background:transparent; padding:0; transform:none; }
+@media(max-width:740px) {
+ .marketing-web,.marketing-production-grid { grid-template-columns:minmax(0,1fr); }
+ .marketing-social .insights-hero { align-items:stretch; }
+}
 @media(max-width:850px) {
  #shell main > header { background:var(--paper); color:var(--ink); }
- #shell #page-home > .overview-header { position:static; z-index:auto; background:transparent; color:var(--ink); }
+ #shell #page-home > .overview-header { position:static; z-index:auto; color:var(--ink); }
 }
 :root[data-hub-theme="dark"] .shell :is(.asset-card,.asset-info,.wpe-pages button,.wpe-past-events,.wpe-past-events .wpe-collection-item) {
  background:var(--card); color:var(--ink); border-color:var(--line);

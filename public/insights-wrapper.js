@@ -3,13 +3,11 @@ import {renderInsightsPage as renderBase} from './insights-rich.js';
 const metric=(summary,key)=>summary.totals[key]??null;
 const fmt=value=>new Intl.NumberFormat('en-US',{notation:Math.abs(value)>=10000?'compact':'standard',maximumFractionDigits:1}).format(value||0);
 
-export async function renderInsightsPage(api,escapeHtml){
-  let latest;
-  const capture=async(path,options)=>{const result=await api(path,options);if(path.startsWith('/api/insights?'))latest=result.data;return result};
-  await renderBase(capture,escapeHtml);
-  if(!latest)return;
-  applySemanticColors();
-  await installAutomaticGoals(latest,api);
+export async function renderInsightsPage(api){
+  await renderBase(api,async data=>{
+    applySemanticColors();
+    await installAutomaticGoals(data,api);
+  });
 }
 
 function applySemanticColors(){
@@ -27,6 +25,7 @@ async function installAutomaticGoals(data,api){
   const holder=document.querySelector('#goal-content'),edit=document.querySelector('#edit-targets');
   if(!holder||!edit)return;
   const result=await api('/api/insights-targets'),saved=result.targets||{},days=Math.max(1,data.days||30);
+  if(!holder.isConnected)return;
   const values={engagements:data.current.derived.engagements,reach:metric(data.current,'reach')||metric(data.current,'impressions')||0,follows:metric(data.current,'follows')||0,clicks:metric(data.current,'clicks')||0,posts:data.current.postCount};
   const labels={engagements:'Engagements',reach:'Reach',follows:'New follows',clicks:'Clicks',posts:'Posts'};
   const suggested=Object.fromEntries(Object.entries(values).map(([key,value])=>[key,Math.max(1,Math.ceil(value/days*30*1.1))]));
