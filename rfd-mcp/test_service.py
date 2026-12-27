@@ -179,15 +179,20 @@ class ReadToolsTest(unittest.TestCase):
                     "typ": "Bearer", "sub": "a", "exp": int(time()) + 60,
                     "groups": groups, "rfd_kaneo_user_id": "user-a"}
 
+        current_owner = None
+
         async def upstream(*args):
             if args[2] == "/api/project":
                 return [{"id": "project-a", "name": "First"}, {"id": "project-b", "name": "Second"}]
+            if args[2] == "/api/task/existing":
+                return {"id": "existing", "projectId": "project-b", "title": "Existing ticket", "userId": current_owner}
             return {"data": {"columns": [{"slug": "done", "isFinal": True}, {"slug": "intake"}]}}
 
         mock_response = MagicMock()
         mock_response.json.return_value = {"id": "ticket-id"}
         upstream_client = AsyncMock()
         upstream_client.__aenter__.return_value.post.return_value = mock_response
+        upstream_client.__aenter__.return_value.put.return_value = mock_response
         with TemporaryDirectory() as directory:
             config["kaneo_writes"] = {
                 "approval_secret": "a" * 32, "all_workspace_projects": True, "token": "write-token",
@@ -227,6 +232,21 @@ class ReadToolsTest(unittest.TestCase):
                 post.assert_awaited_once()
                 self.assertEqual(post.call_args.kwargs["json"]["userId"], "user-a")
                 self.assertEqual(post.call_args.kwargs["json"]["status"], "intake")
+                assignment_url = "/approved/kaneo/assign-to-me"
+                assignment = {"request_id": str(uuid4()), "task_id": "existing"}
+                self.assertEqual(client.post(assignment_url, headers=editor, json=assignment).status_code, 403)
+                current_owner = "another-user"
+                self.assertEqual(client.post(assignment_url, headers=approved, json=assignment).status_code, 409)
+                current_owner = None
+                mock_response.json.return_value = {"id": "existing", "userId": "user-a"}
+                result = client.post(assignment_url, headers=approved, json=assignment)
+                self.assertEqual(result.status_code, 200)
+                self.assertEqual(result.json()["status"], "assigned")
+                self.assertEqual(client.post(assignment_url, headers=approved, json=assignment).status_code, 409)
+                upstream_client.__aenter__.return_value.put.assert_awaited_once_with(
+                    "https://tasks.example/api/task/assignee/existing",
+                    json={"userId": "user-a"}, headers={"Authorization": "Bearer write-token"},
+                )
 
 
 class BrowserApprovalTest(unittest.IsolatedAsyncioTestCase):

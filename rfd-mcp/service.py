@@ -39,6 +39,11 @@ class TicketRequest(BaseModel):
     assign_to_me: bool = False
 
 
+class TicketAssignment(BaseModel):
+    request_id: UUID
+    task_id: str = Field(min_length=1, max_length=100)
+
+
 def base_url(value):
     url = urlsplit(value)
     if url.scheme not in {"http", "https"} or not url.hostname or url.username or url.password or url.query or url.fragment:
@@ -338,6 +343,10 @@ def create_app(config):
                 "CREATE TABLE IF NOT EXISTS task_creations "
                 "(request_id TEXT PRIMARY KEY, actor TEXT, project TEXT, timestamp TEXT, outcome TEXT, task_id TEXT)"
             )
+            audit.execute(
+                "CREATE TABLE IF NOT EXISTS task_assignments "
+                "(request_id TEXT PRIMARY KEY, actor TEXT, project TEXT, timestamp TEXT, outcome TEXT, task_id TEXT)"
+            )
 
         async def writable_projects(actor):
             projects = await provider_get(
@@ -361,15 +370,18 @@ def create_app(config):
             projects = await writable_projects(actor)
             return {"items": [{"id": project_id, "name": project["name"]} for project_id, project in projects.items()]}
 
-        async def create_ticket(request):
+        def approve_request(request):
             supplied = request.headers.get("x-rfd-approval", "")
             actor = grant.get()
-            if (
-                not supplied.isascii()
-                or not secrets.compare_digest(supplied, writes["approval_secret"])
-                or not actor.get("can_create_kaneo_task")
-            ):
+            return (
+                supplied.isascii() and secrets.compare_digest(supplied, writes["approval_secret"])
+                and actor.get("can_create_kaneo_task") is True
+            )
+
+        async def create_ticket(request):
+            if not approve_request(request):
                 return JSONResponse({"error": "Ticket creation requires editor access and browser approval"}, status_code=403)
+            actor = grant.get()
             try:
                 ticket = TicketRequest.model_validate(await request.json())
                 if not ticket.title.strip():
@@ -440,6 +452,64 @@ def create_app(config):
             return JSONResponse(resource("Kaneo", task_id, payload["title"], link), status_code=201)
 
         app.routes.append(Route("/approved/kaneo/tasks", create_ticket, methods=["POST"]))
+
+        async def assign_ticket(request):
+            if not approve_request(request):
+                return JSONResponse({"error": "Ticket assignment requires editor access and browser approval"}, status_code=403)
+            actor = grant.get()
+            owner = actor.get("kaneo_user_id")
+            if not owner:
+                return JSONResponse({"error": "Your Kaneo account is not mapped"}, status_code=400)
+            try:
+                assignment = TicketAssignment.model_validate(await request.json())
+            except (ValidationError, ValueError):
+                return JSONResponse({"error": "Invalid ticket ID"}, status_code=400)
+            task_path = quote(assignment.task_id, safe="")
+            try:
+                projects = await writable_projects(actor)
+                ticket = await provider_get(kaneo_base, kaneo["token"], f"/api/task/{task_path}", "Kaneo")
+                project = ticket.get("projectId")
+            except (ValueError, AttributeError):
+                return JSONResponse({"error": "Could not verify the Kaneo ticket"}, status_code=502)
+            if ticket.get("id") != assignment.task_id or project not in projects:
+                return JSONResponse({"error": "Ticket is outside your workspace or write scope"}, status_code=403)
+            current_owner = ticket.get("assigneeId") or ticket.get("userId") or (ticket.get("assignee") or {}).get("id")
+            project_path = quote(project, safe="")
+            workspace = quote(kaneo["workspace_id"], safe="")
+            link = f"{kaneo_base}/dashboard/workspace/{workspace}/project/{project_path}/board?taskId={task_path}"
+            result = resource("Kaneo", assignment.task_id, ticket.get("title") or "Kaneo ticket", link)
+            if current_owner == owner:
+                return JSONResponse({**result, "status": "already_assigned_to_you"})
+            if current_owner:
+                return JSONResponse({"error": "This ticket already has an assignee. Change it directly in Kaneo."}, status_code=409)
+            request_id = str(assignment.request_id)
+            with closing(sqlite3.connect(audit_path)) as audit, audit:
+                inserted = audit.execute(
+                    "INSERT OR IGNORE INTO task_assignments VALUES (?, ?, ?, ?, 'started', ?)",
+                    (request_id, actor["subject"], project, datetime.now(timezone.utc).isoformat(), assignment.task_id),
+                ).rowcount
+            if not inserted:
+                return JSONResponse({"error": "This approval has already been used. Check Kaneo before retrying."}, status_code=409)
+            outcome = "upstream_error"
+            try:
+                async with httpx.AsyncClient(timeout=10, follow_redirects=False) as client:
+                    response = await client.put(
+                        f"{kaneo_base}/api/task/assignee/{task_path}", json={"userId": owner},
+                        headers={"Authorization": f"Bearer {writes['token']}"},
+                    )
+                    response.raise_for_status()
+                    updated = response.json()
+                if updated.get("id") == assignment.task_id and (updated.get("assigneeId") or updated.get("userId")) == owner:
+                    outcome = "assigned"
+            except (httpx.HTTPError, ValueError, AttributeError):
+                pass
+            with closing(sqlite3.connect(audit_path)) as audit, audit:
+                audit.execute("UPDATE task_assignments SET outcome=? WHERE request_id=?", (outcome, request_id))
+            if outcome != "assigned":
+                return JSONResponse({"error": "Assignment could not be verified. Check Kaneo before retrying."}, status_code=502)
+            return JSONResponse({**result, "status": outcome})
+
+        app.routes.append(Route("/approved/kaneo/assign-to-me", assign_ticket, methods=["POST"]))
 
     async def authenticate(scope, receive, send):
         if scope["type"] != "http":
