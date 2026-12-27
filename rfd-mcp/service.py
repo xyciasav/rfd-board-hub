@@ -255,6 +255,41 @@ def create_app(config):
         page["markdown"] = page["markdown"][:24000]
         return page
 
+    async def open_board_tasks(project_id):
+        safe_project_id = quote(project_id, safe="")
+        page, total = 1, 1
+        while page <= total:
+            related_page, related_total = 1, 1
+            while related_page <= related_total:
+                result = await provider_get(
+                    kaneo_base, kaneo["token"], f"/api/task/tasks/{safe_project_id}", "Kaneo",
+                    {"limit": 100, "page": page, "relatedPage": related_page},
+                )
+                board = result.get("data", result)
+                columns = board.get("columns")
+                if not isinstance(columns, list):
+                    raise ValueError("Kaneo returned an unexpected task board")
+                pagination = result.get("pagination") or {}
+                total = int(result.get("totalPages") or pagination.get("totalPages") or 1)
+                related_total = int(pagination.get("relatedTotalPages") or 1)
+                if total > 30 or related_total > 30 or total * related_total > 60:
+                    raise ValueError("Kaneo project exceeds the supported page limit")
+                for column in [*columns, {"tasks": board.get("plannedTasks") or []}]:
+                    for task in column.get("tasks") or []:
+                        status = str(task.get("status") or column.get("name") or "Planned")
+                        normalized = status.casefold().replace("-", " ").replace("_", " ")
+                        if not task.get("id") or column.get("isFinal") or normalized in {"done", "completed", "cancelled", "canceled"}:
+                            continue
+                        owner = task.get("assigneeId") or task.get("userId") or (task.get("assignee") or {}).get("id")
+                        yield task, owner, status, normalized
+                related_page += 1
+            page += 1
+
+    def kaneo_task_link(project_id, task_id):
+        workspace = quote(kaneo["workspace_id"], safe="")
+        project = quote(project_id, safe="")
+        return f"{kaneo_base}/dashboard/workspace/{workspace}/project/{project}/board?taskId={quote(task_id, safe='')}"
+
     async def kaneo_tasks(followups_only):
         access = grant.get()
         assignee = access.get("kaneo_user_id")
@@ -273,46 +308,22 @@ def create_app(config):
                 continue
             if access.get("kaneo_all_workspace_projects") is not True and project_id not in access.get("kaneo_project_ids", []):
                 continue
-            safe_project_id = quote(project_id, safe="")
-            page, total = 1, 1
-            while page <= total:
-                related_page, related_total = 1, 1
-                while related_page <= related_total:
-                    result = await provider_get(
-                        kaneo_base, kaneo["token"], f"/api/task/tasks/{safe_project_id}", "Kaneo",
-                        {"limit": 100, "page": page, "relatedPage": related_page},
-                    )
-                    board = result.get("data", result)
-                    columns = board.get("columns")
-                    if not isinstance(columns, list):
-                        raise ValueError("Kaneo returned an unexpected task board")
-                    pagination = result.get("pagination") or {}
-                    total = int(result.get("totalPages") or pagination.get("totalPages") or 1)
-                    related_total = int(pagination.get("relatedTotalPages") or 1)
-                    if total > 30 or related_total > 30 or total * related_total > 60:
-                        raise ValueError("Kaneo project exceeds the supported page limit")
-                    for column in [*columns, {"tasks": board.get("plannedTasks") or []}]:
-                        for task in column.get("tasks") or []:
-                            task_id = task.get("id")
-                            owner = task.get("assigneeId") or task.get("userId") or (task.get("assignee") or {}).get("id")
-                            status = str(task.get("status") or column.get("name") or "Planned")
-                            normalized = status.casefold().replace("-", " ").replace("_", " ")
-                            if not task_id or owner != assignee or column.get("isFinal") or normalized in {"done", "completed", "cancelled", "canceled"}:
-                                continue
-                            labels = [str(label.get("name") or label.get("title") or "") for label in task.get("labels") or []]
-                            waiting = normalized in {"waiting on response", "waiting for response", "awaiting response"}
-                            tagged = any(label.casefold().replace("-", " ") in {"external follow up", "external followup"} for label in labels)
-                            if followups_only and not (waiting or tagged):
-                                continue
-                            link = f"{kaneo_base}/dashboard/workspace/{quote(workspace, safe='')}/project/{safe_project_id}/board?taskId={quote(task_id, safe='')}"
-                            items[project_id, task_id] = {
-                                **resource("Kaneo", task_id, task.get("title") or "Untitled task", link, task.get("updatedAt")),
-                                "project_id": project_id, "project": project.get("name"), "status": status,
-                                "due_at": task.get("dueDate"), "labels": labels,
-                                "followup_basis": "waiting status" if waiting else "external follow-up label" if tagged else None,
-                            }
-                    related_page += 1
-                page += 1
+            async for task, owner, status, normalized in open_board_tasks(project_id):
+                if owner != assignee:
+                    continue
+                task_id = task["id"]
+                labels = [str(label.get("name") or label.get("title") or "") for label in task.get("labels") or []]
+                waiting = normalized in {"waiting on response", "waiting for response", "awaiting response"}
+                tagged = any(label.casefold().replace("-", " ") in {"external follow up", "external followup"} for label in labels)
+                if followups_only and not (waiting or tagged):
+                    continue
+                link = kaneo_task_link(project_id, task_id)
+                items[project_id, task_id] = {
+                    **resource("Kaneo", task_id, task.get("title") or "Untitled task", link, task.get("updatedAt")),
+                    "project_id": project_id, "project": project.get("name"), "status": status,
+                    "due_at": task.get("dueDate"), "labels": labels,
+                    "followup_basis": "waiting status" if waiting else "external follow-up label" if tagged else None,
+                }
         ordered = sorted(items.values(), key=lambda task: (task["due_at"] or "9999", task["title"]))
         return {"items": ordered[:100], "truncated": len(ordered) > 100}
 
@@ -369,6 +380,32 @@ def create_app(config):
                 raise ValueError("Ticket creation requires editor access")
             projects = await writable_projects(actor)
             return {"items": [{"id": project_id, "name": project["name"]} for project_id, project in projects.items()]}
+
+        @server.tool(annotations=read_only, structured_output=True)
+        async def search_unassigned_kaneo_tickets(project: str, query: str) -> dict[str, Any]:
+            """Find open, unassigned tickets by title in an authorized project. Use the returned task ID for self-assignment. Ask the user to choose if multiple tickets match."""
+            actor = grant.get()
+            if not actor.get("can_create_kaneo_task"):
+                raise ValueError("Ticket lookup for assignment requires editor access")
+            search = query.strip().casefold()
+            if not search or len(search) > 200:
+                raise ValueError("Enter a ticket title or phrase up to 200 characters")
+            projects = await writable_projects(actor)
+            matches = [item for item in projects.values() if str(item.get("name", "")).casefold() == project.strip().casefold()]
+            board = projects.get(project) or (matches[0] if len(matches) == 1 else None)
+            if not board:
+                raise ValueError("Use the exact name or ID of an authorized Kaneo project")
+            project_id = board["id"]
+            items = {}
+            async for task, owner, status, _ in open_board_tasks(project_id):
+                title = str(task.get("title") or "")
+                task_id = task["id"]
+                if not owner and search in title.casefold():
+                    items[task_id] = {
+                        **resource("Kaneo", task_id, title, kaneo_task_link(project_id, task_id), task.get("updatedAt")),
+                        "project": board.get("name"), "status": status,
+                    }
+            return {"items": list(items.values())[:20], "truncated": len(items) > 20}
 
         def approve_request(request):
             supplied = request.headers.get("x-rfd-approval", "")

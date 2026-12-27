@@ -186,7 +186,13 @@ class ReadToolsTest(unittest.TestCase):
                 return [{"id": "project-a", "name": "First"}, {"id": "project-b", "name": "Second"}]
             if args[2] == "/api/task/existing":
                 return {"id": "existing", "projectId": "project-b", "title": "Existing ticket", "userId": current_owner}
-            return {"data": {"columns": [{"slug": "done", "isFinal": True}, {"slug": "intake"}]}}
+            return {"data": {"columns": [
+                {"slug": "done", "isFinal": True, "tasks": [{"id": "closed", "title": "Test ticket"}]},
+                {"slug": "intake", "tasks": [
+                    {"id": "existing", "title": "Test ticket"},
+                    {"id": "assigned", "title": "Test ticket", "userId": "someone-else"},
+                ]},
+            ]}}
 
         mock_response = MagicMock()
         mock_response.json.return_value = {"id": "ticket-id"}
@@ -218,6 +224,22 @@ class ReadToolsTest(unittest.TestCase):
                     }},
                 ).json()["result"]["structuredContent"]
                 self.assertEqual([row["id"] for row in project_result["items"]], ["project-a", "project-b"])
+                search = {
+                    "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
+                        "name": "search_unassigned_kaneo_tickets",
+                        "arguments": {"project": "Second", "query": "test ticket"},
+                    },
+                }
+                search_result = client.post(
+                    "/mcp", headers={**editor, "Accept": "application/json, text/event-stream"}, json=search,
+                ).json()["result"]["structuredContent"]
+                self.assertEqual([row["id"] for row in search_result["items"]], ["existing"])
+                reader_result = client.post(
+                    "/mcp", headers={
+                        "Authorization": "Bearer test.reader.test", "Accept": "application/json, text/event-stream",
+                    }, json=search,
+                ).json()["result"]
+                self.assertTrue(reader_result["isError"])
                 self.assertEqual(client.post(url, headers=editor, json=payload).status_code, 403)
                 self.assertEqual(client.post(url, headers={
                     **approved, "Authorization": "Bearer test.reader.test",
