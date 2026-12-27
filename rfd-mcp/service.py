@@ -168,7 +168,9 @@ def create_app(config):
         items = {}
         for project in projects:
             project_id = project.get("id")
-            if project_id not in access.get("kaneo_project_ids", []):
+            if not project_id:
+                continue
+            if access.get("kaneo_all_workspace_projects") is not True and project_id not in access.get("kaneo_project_ids", []):
                 continue
             safe_project_id = quote(project_id, safe="")
             page, total = 1, 1

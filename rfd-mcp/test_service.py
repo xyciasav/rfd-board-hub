@@ -46,6 +46,11 @@ class ReadToolsTest(unittest.TestCase):
                     {"id": "also-mine", "title": "Draft flyer", "assigneeId": "user-a"},
                     {"id": "theirs", "title": "Other person's task", "assigneeId": "user-b"},
                 ]}]}}
+            if path == "/api/task/tasks/private":
+                return {"columns": [{"tasks": [
+                    {"id": "other-project", "title": "Another assignment", "assigneeId": "user-a"},
+                    {"id": "other-account", "title": "Another account", "assigneeId": "user-b"},
+                ]}]}
             self.fail(f"Unexpected upstream request: {path}")
 
         with patch("service.provider_get", upstream), TestClient(create_app(config)) as client:
@@ -81,6 +86,9 @@ class ReadToolsTest(unittest.TestCase):
             self.assertEqual({task["id"] for task in tasks}, {"mine", "also-mine"})
             followups = call("list_my_pending_kaneo_followups")["structuredContent"]["items"]
             self.assertEqual([task["id"] for task in followups], ["mine"])
+            config["grants"][0]["kaneo_all_workspace_projects"] = True
+            tasks = call("list_my_kaneo_tasks")["structuredContent"]["items"]
+            self.assertEqual({task["id"] for task in tasks}, {"mine", "also-mine", "other-project"})
 
 
 if __name__ == "__main__":
