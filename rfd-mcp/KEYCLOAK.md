@@ -25,21 +25,20 @@ This folder list is shared by every member of the group. Only include documents 
 
 This pilot uses a separate Open WebUI Workspace Tool for creating tickets. Its browser confirmation keeps approval out of model-generated tool arguments, while the sidecar independently verifies the Keycloak token, editor group, and project scope. It does not expose a mutating MCP tool.
 
-1. Create the Keycloak group **RFD Ticket Editors**. Add it to `keycloak.group_access` using `"kaneo_write_group": "/RFD Ticket Editors"`. An editor also needs the RFD Assistant group. Start with one test account and one staging board.
-2. Add the following **top-level** config block. Generate a new high-entropy secret for the approval route and use a separate Kaneo API key authorized to create tickets on the pilot board. `project_columns` optionally overrides the default `to-do` column slug per board.
+1. Create the Keycloak group **RFD Ticket Editors**. Add it to `keycloak.group_access` using `"kaneo_write_group": "/RFD Ticket Editors"`. An editor also needs the RFD Assistant group.
+2. Add the following **top-level** config block. Generate a new high-entropy secret for the approval route and use a separate Kaneo API key with task creation permission. Workspace-wide mode includes new projects automatically. The read token and user's scope determine which boards the connector can discover, and Kaneo checks the write token when creating a ticket. Use `project_ids` instead of `all_workspace_projects` for a narrower configuration. The connector uses the To-do column if available, otherwise the first open column.
 
 ```json
 "kaneo_writes": {
   "approval_secret": "NEW_PRIVATE_APPROVAL_SECRET",
   "token": "KANEO_WRITE_API_TOKEN",
-  "project_ids": ["STAGING_PROJECT_ID"],
-  "project_columns": {},
+  "all_workspace_projects": true,
   "audit_database": "/var/lib/rfd-mcp/audit.sqlite"
 }
 ```
 
-3. Mount a private writable volume at `/var/lib/rfd-mcp`, with the directory writable by UID 10001. Keep this volume across redeploys. It stores creation status, project and task IDs, and the verified Keycloak subject. It does not store ticket descriptions or credentials. Restrict access to the volume and include it in backups.
-4. Import [the Python tool](open_webui_kaneo_create.py) as an admin-created **Workspace → Tools** entry, put the approval secret in its admin **Valves**, and restrict the tool to the same pilot editors. Attach it to the Keycloak-enabled RFD Assistant model. Keep the sidecar on the private Docker network. This tool imports trusted Python code and needs the browser's confirmation and Open WebUI's injected OAuth token.
+3. Mount a new named volume at `/var/lib/rfd-mcp`. The image prepares the mount directory for UID 10001. Keep this volume across redeploys. It stores creation status, project and task IDs, and the verified Keycloak subject. It does not store ticket descriptions or credentials. Restrict access to the volume and include it in backups.
+4. Import [the Python tool](open_webui_kaneo_create.py) as an admin-created **Workspace → Tools** entry, put the approval secret in its admin **Valves**, and restrict the tool to the same editors. Attach it to the Keycloak-enabled RFD Assistant model. Add `list_kaneo_ticket_projects` to the Keycloak MCP connector's function filter if a filter is set. The assistant can then find project IDs by name. Keep the sidecar on the private Docker network. This tool imports trusted Python code and needs the browser's confirmation and Open WebUI's injected OAuth token.
 5. Test cancel, approve, and unauthorized project access. Verify a new ticket is returned with a Kaneo link only after approval. A timeout can leave the status uncertain. Check the board and audit record before initiating another approval. Edits, deletes, and bulk actions are outside this pilot.
 
 [Open WebUI confirmation events](https://docs.openwebui.com/reference/plugins/events-and-ui/) · [Open WebUI OAuth tool context](https://docs.openwebui.com/reference/plugins/arguments-and-valves/)

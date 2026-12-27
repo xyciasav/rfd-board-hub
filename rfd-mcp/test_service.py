@@ -180,7 +180,9 @@ class ReadToolsTest(unittest.TestCase):
                     "groups": groups, "rfd_kaneo_user_id": "user-a"}
 
         async def upstream(*args):
-            return [{"id": "project-a"}]
+            if args[2] == "/api/project":
+                return [{"id": "project-a", "name": "First"}, {"id": "project-b", "name": "Second"}]
+            return {"data": {"columns": [{"slug": "done", "isFinal": True}, {"slug": "intake"}]}}
 
         mock_response = MagicMock()
         mock_response.json.return_value = {"id": "ticket-id"}
@@ -188,7 +190,7 @@ class ReadToolsTest(unittest.TestCase):
         upstream_client.__aenter__.return_value.post.return_value = mock_response
         with TemporaryDirectory() as directory:
             config["kaneo_writes"] = {
-                "approval_secret": "a" * 32, "project_ids": ["project-a"], "token": "write-token",
+                "approval_secret": "a" * 32, "all_workspace_projects": True, "token": "write-token",
                 "audit_database": str(Path(directory) / "audit.sqlite"),
             }
             with (
@@ -204,6 +206,13 @@ class ReadToolsTest(unittest.TestCase):
                     "assign_to_me": True,
                 }
                 url = "/approved/kaneo/tasks"
+                project_result = client.post(
+                    "/mcp", headers={**editor, "Accept": "application/json, text/event-stream"},
+                    json={"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+                        "name": "list_kaneo_ticket_projects", "arguments": {},
+                    }},
+                ).json()["result"]["structuredContent"]
+                self.assertEqual([row["id"] for row in project_result["items"]], ["project-a", "project-b"])
                 self.assertEqual(client.post(url, headers=editor, json=payload).status_code, 403)
                 self.assertEqual(client.post(url, headers={
                     **approved, "Authorization": "Bearer test.reader.test",
@@ -211,11 +220,13 @@ class ReadToolsTest(unittest.TestCase):
                 self.assertEqual(client.post(url, headers=approved, json={
                     **payload, "project_id": "other",
                 }).status_code, 403)
-                self.assertEqual(client.post(url, headers=approved, json=payload).status_code, 201)
-                self.assertEqual(client.post(url, headers=approved, json=payload).status_code, 409)
+                second_project = {**payload, "project_id": "project-b"}
+                self.assertEqual(client.post(url, headers=approved, json=second_project).status_code, 201)
+                self.assertEqual(client.post(url, headers=approved, json=second_project).status_code, 409)
                 post = upstream_client.__aenter__.return_value.post
                 post.assert_awaited_once()
                 self.assertEqual(post.call_args.kwargs["json"]["userId"], "user-a")
+                self.assertEqual(post.call_args.kwargs["json"]["status"], "intake")
 
 
 class BrowserApprovalTest(unittest.IsolatedAsyncioTestCase):

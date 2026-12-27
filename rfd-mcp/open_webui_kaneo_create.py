@@ -29,7 +29,7 @@ class Tools:
     ) -> dict:
         """Ask the signed-in user to approve a new Kaneo ticket, then create it.
 
-        :param project_id: Exact Kaneo project ID for the intended board.
+        :param project_id: Exact Kaneo project ID. Use list_kaneo_ticket_projects to look it up by name.
         :param title: Ticket title.
         :param description: Ticket details to include in the approval.
         :param assign_to_me: Assign to the signed-in user when explicitly requested.
@@ -52,7 +52,7 @@ class Tools:
         if approved is not True:
             return {"status": "cancelled"}
         try:
-            async with httpx.AsyncClient(timeout=25, follow_redirects=False) as client:
+            async with httpx.AsyncClient(timeout=40, follow_redirects=False) as client:
                 response = await client.post(
                     "http://rfd-mcp:8000/approved/kaneo/tasks",
                     headers={"Authorization": f"Bearer {token}", "X-RFD-Approval": self.valves.APPROVAL_SECRET},

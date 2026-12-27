@@ -326,8 +326,10 @@ def create_app(config):
     if writes:
         if not keycloak or not keycloak.get("group_access") or not keycloak["group_access"].get("kaneo_write_group"):
             raise ValueError("Kaneo writes require a Keycloak editor group")
-        if len(writes.get("approval_secret", "")) < 32 or not writes.get("project_ids") or not writes.get("token"):
-            raise ValueError("Kaneo writes require a private approval secret and explicit project IDs")
+        if len(writes.get("approval_secret", "")) < 32 or not writes.get("token"):
+            raise ValueError("Kaneo writes require a private approval secret and a write token")
+        if writes.get("all_workspace_projects") is not True and not writes.get("project_ids"):
+            raise ValueError("Kaneo writes require a project scope")
         if not writes["approval_secret"].isascii():
             raise ValueError("Kaneo approval secret must use ASCII characters")
         audit_path = writes["audit_database"]
@@ -336,6 +338,28 @@ def create_app(config):
                 "CREATE TABLE IF NOT EXISTS task_creations "
                 "(request_id TEXT PRIMARY KEY, actor TEXT, project TEXT, timestamp TEXT, outcome TEXT, task_id TEXT)"
             )
+
+        async def writable_projects(actor):
+            projects = await provider_get(
+                kaneo_base, kaneo["token"], "/api/project", "Kaneo", {"workspaceId": kaneo["workspace_id"]},
+            )
+            if not isinstance(projects, list):
+                raise ValueError("Kaneo returned an unexpected project list")
+            return {
+                project["id"]: project for project in projects
+                if project.get("id")
+                and (writes.get("all_workspace_projects") is True or project["id"] in writes.get("project_ids", []))
+                and (actor.get("kaneo_all_workspace_projects") is True or project["id"] in actor.get("kaneo_project_ids", []))
+            }
+
+        @server.tool(annotations=read_only, structured_output=True)
+        async def list_kaneo_ticket_projects() -> dict[str, Any]:
+            """Find Kaneo project names and IDs for approved ticket creation. Kaneo enforces write key permissions."""
+            actor = grant.get()
+            if not actor.get("can_create_kaneo_task"):
+                raise ValueError("Ticket creation requires editor access")
+            projects = await writable_projects(actor)
+            return {"items": [{"id": project_id, "name": project["name"]} for project_id, project in projects.items()]}
 
         async def create_ticket(request):
             supplied = request.headers.get("x-rfd-approval", "")
@@ -352,21 +376,32 @@ def create_app(config):
                     raise ValueError()
             except (ValidationError, ValueError):
                 return JSONResponse({"error": "Invalid ticket details"}, status_code=400)
-            if ticket.project_id not in writes["project_ids"] or (
-                actor.get("kaneo_all_workspace_projects") is not True
-                and ticket.project_id not in actor.get("kaneo_project_ids", [])
-            ):
-                return JSONResponse({"error": "Project is outside your write scope"}, status_code=403)
             if ticket.assign_to_me and not actor.get("kaneo_user_id"):
                 return JSONResponse({"error": "Your Kaneo account is not mapped"}, status_code=400)
             try:
-                projects = await provider_get(
-                    kaneo_base, kaneo["token"], "/api/project", "Kaneo", {"workspaceId": kaneo["workspace_id"]},
-                )
+                projects = await writable_projects(actor)
             except ValueError:
                 return JSONResponse({"error": "Could not verify the Kaneo workspace"}, status_code=502)
-            if not isinstance(projects, list) or not any(project.get("id") == ticket.project_id for project in projects):
-                return JSONResponse({"error": "Project is not available in the configured workspace"}, status_code=403)
+            if ticket.project_id not in projects:
+                return JSONResponse({"error": "Project is outside your workspace or write scope"}, status_code=403)
+            project_id = quote(ticket.project_id, safe="")
+            column = writes.get("project_columns", {}).get(ticket.project_id)
+            if not column:
+                try:
+                    result = await provider_get(
+                        kaneo_base, kaneo["token"], f"/api/task/tasks/{project_id}", "Kaneo", {"limit": 1},
+                    )
+                    board = result.get("data", result)
+                    columns = [
+                        item.get("slug") or item.get("id") for item in board.get("columns", [])
+                        if not item.get("isFinal")
+                    ]
+                    columns = [slug for slug in columns if slug]
+                    column = "to-do" if "to-do" in columns else next(iter(columns), None)
+                except (ValueError, AttributeError):
+                    column = None
+                if not column:
+                    return JSONResponse({"error": "Could not identify an open column on this Kaneo board"}, status_code=502)
             request_id = str(ticket.request_id)
             with closing(sqlite3.connect(audit_path)) as audit, audit:
                 inserted = audit.execute(
@@ -375,10 +410,9 @@ def create_app(config):
                 ).rowcount
             if not inserted:
                 return JSONResponse({"error": "This approval has already been used. Check Kaneo before retrying."}, status_code=409)
-            project_id = quote(ticket.project_id, safe="")
             payload = {
                 "title": ticket.title.strip(), "description": ticket.description,
-                "status": writes.get("project_columns", {}).get(ticket.project_id, "to-do"),
+                "status": column,
                 "priority": "no-priority", "creationId": ticket.request_id.hex,
             }
             if ticket.assign_to_me:

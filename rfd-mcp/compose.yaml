@@ -7,7 +7,11 @@ services:
     security_opt: [no-new-privileges:true]
     volumes:
       - ${RFD_MCP_CONFIG_FILE:?Set an absolute path to the private config file}:/run/secrets/rfd-mcp.json:ro
+      - rfd-mcp-audit:/var/lib/rfd-mcp
     networks: [rfd-assistant]
+
+volumes:
+  rfd-mcp-audit:
 
 networks:
   rfd-assistant:
