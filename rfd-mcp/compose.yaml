@@ -1,0 +1,15 @@
+services:
+  rfd-mcp:
+    build: .
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    volumes:
+      - ${RFD_MCP_CONFIG_FILE:?Set an absolute path to the private config file}:/run/secrets/rfd-mcp.json:ro
+    networks: [rfd-assistant]
+
+networks:
+  rfd-assistant:
+    external: true
+    name: ${RFD_MCP_NETWORK:?Set the Docker network shared with Open WebUI}

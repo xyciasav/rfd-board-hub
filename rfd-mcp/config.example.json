@@ -1,0 +1,20 @@
+{
+  "allowed_hosts": ["rfd-mcp:8000"],
+  "nootion": {
+    "url": "https://nootion.example.org",
+    "token": ""
+  },
+  "kaneo": {
+    "url": "https://projects.example.org",
+    "workspace_id": "",
+    "token": ""
+  },
+  "grants": [
+    {
+      "token": "",
+      "nootion_page_ids": [],
+      "kaneo_user_id": "",
+      "kaneo_project_ids": []
+    }
+  ]
+}
