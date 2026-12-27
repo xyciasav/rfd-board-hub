@@ -1,10 +1,14 @@
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from time import time
-from unittest.mock import patch
+from unittest.mock import AsyncMock, MagicMock, patch
+from uuid import uuid4
 
 from starlette.testclient import TestClient
 
-from service import create_app
+from service import create_app, keycloak_grant
+from open_webui_kaneo_create import Tools
 
 
 class ReadToolsTest(unittest.TestCase):
@@ -145,6 +149,88 @@ class ReadToolsTest(unittest.TestCase):
             for invalid in ("wrong-audience", "wrong-issuer", "wrong-client", "refresh", "expired", "inactive"):
                 with self.subTest(invalid=invalid):
                     self.assertEqual(get_page(invalid).status_code, 401)
+
+    def test_group_access_and_ticket_creation_requires_approval(self):
+        issuer = "https://sso.example/realms/rage"
+        group = {"group": "/RFD Assistant", "kaneo_write_group": "/RFD Ticket Editors",
+                 "kaneo_all_workspace_projects": True}
+        config = {
+            "allowed_hosts": ["testserver"],
+            "nootion": {"url": "https://docs.example", "token": "test"},
+            "kaneo": {"url": "https://tasks.example", "token": "test", "workspace_id": "work"},
+            "keycloak": {
+                "issuer": issuer, "client_id": "rfd-mcp", "client_secret": "test",
+                "audience": "rfd-mcp", "authorized_party": "open-webui", "group_access": group,
+            },
+        }
+        self.assertIsNone(keycloak_grant(config["keycloak"], {"old": {}}, "old", {"groups": []}))
+        self.assertEqual(keycloak_grant(config["keycloak"], {}, "a", {
+            "groups": ["/RFD Assistant"], "rfd_kaneo_user_id": "user-a",
+        })["kaneo_user_id"], "user-a")
+        self.assertEqual(keycloak_grant(config["keycloak"], {}, "b", {
+            "groups": ["/RFD Assistant"], "rfd_kaneo_user_id": "user-b",
+        })["kaneo_user_id"], "user-b")
+
+        async def introspection(settings, token):
+            groups = ["/RFD Assistant"]
+            if token == "test.editor.test":
+                groups.append("/RFD Ticket Editors")
+            return {"active": True, "iss": issuer, "aud": "rfd-mcp", "azp": "open-webui",
+                    "typ": "Bearer", "sub": "a", "exp": int(time()) + 60,
+                    "groups": groups, "rfd_kaneo_user_id": "user-a"}
+
+        async def upstream(*args):
+            return [{"id": "project-a"}]
+
+        mock_response = MagicMock()
+        mock_response.json.return_value = {"id": "ticket-id"}
+        upstream_client = AsyncMock()
+        upstream_client.__aenter__.return_value.post.return_value = mock_response
+        with TemporaryDirectory() as directory:
+            config["kaneo_writes"] = {
+                "approval_secret": "a" * 32, "project_ids": ["project-a"], "token": "write-token",
+                "audit_database": str(Path(directory) / "audit.sqlite"),
+            }
+            with (
+                patch("service.introspect_keycloak", introspection),
+                patch("service.provider_get", upstream),
+                patch("service.httpx.AsyncClient", return_value=upstream_client),
+                TestClient(create_app(config)) as client,
+            ):
+                editor = {"Authorization": "Bearer test.editor.test"}
+                approved = {**editor, "X-RFD-Approval": "a" * 32}
+                payload = {
+                    "request_id": str(uuid4()), "project_id": "project-a", "title": "Test ticket",
+                    "assign_to_me": True,
+                }
+                url = "/approved/kaneo/tasks"
+                self.assertEqual(client.post(url, headers=editor, json=payload).status_code, 403)
+                self.assertEqual(client.post(url, headers={
+                    **approved, "Authorization": "Bearer test.reader.test",
+                }, json=payload).status_code, 403)
+                self.assertEqual(client.post(url, headers=approved, json={
+                    **payload, "project_id": "other",
+                }).status_code, 403)
+                self.assertEqual(client.post(url, headers=approved, json=payload).status_code, 201)
+                self.assertEqual(client.post(url, headers=approved, json=payload).status_code, 409)
+                post = upstream_client.__aenter__.return_value.post
+                post.assert_awaited_once()
+                self.assertEqual(post.call_args.kwargs["json"]["userId"], "user-a")
+
+
+class BrowserApprovalTest(unittest.IsolatedAsyncioTestCase):
+    async def test_cancel_never_contacts_sidecar(self):
+        tools = Tools()
+        tools.valves.APPROVAL_SECRET = "a" * 32
+        confirm = AsyncMock(return_value=False)
+        with patch("open_webui_kaneo_create.httpx.AsyncClient") as client:
+            result = await tools.create_kaneo_ticket(
+                "project-a", "Draft flyer", __oauth_token__={"access_token": "test"},
+                __event_call__=confirm,
+            )
+        self.assertEqual(result, {"status": "cancelled"})
+        confirm.assert_awaited_once()
+        client.assert_not_called()
 
 
 if __name__ == "__main__":

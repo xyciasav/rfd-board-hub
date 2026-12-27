@@ -2,6 +2,48 @@
 
 The connector accepts Keycloak access tokens in addition to private pilot bearer grants. An introspected token must be active, unexpired, a bearer access token, and have the configured issuer, audience and authorized party. The Keycloak subject determines the allowed Nootion pages and Kaneo assignee. A forwarded name or email header never grants access. Existing pilot bearer grants remain available while testing.
 
+## Team onboarding in Keycloak
+
+Once the login client, audience mapper and resource client are configured, use `keycloak.group_access` in place of individual `keycloak.grants` entries. The group policy applies to every verified Keycloak request when enabled, including previously mapped subjects. Private static grants are independent and must stay private.
+
+1. Create the Keycloak group **RFD Assistant**. On the **open-webui** client's dedicated scope, add a **Group Membership** mapper for the `groups` claim with full group paths and token introspection enabled. Include it in the access token.
+2. Define a single-valued `rfd_kaneo_user_id` attribute in **Realm settings → User profile**. Limit editing to administrators and prevent users from writing it during account registration or profile updates. Add a **User Attribute** mapper on the same client scope with that attribute and claim name, JSON type String, and access token and introspection enabled. Verify that the user's account console cannot change it.
+3. Keep the existing Keycloak issuer, resource client credentials, audience, and authorized party. Add this property inside the `keycloak` object:
+
+```json
+"group_access": {
+  "group": "/RFD Assistant",
+  "kaneo_id_claim": "rfd_kaneo_user_id",
+  "kaneo_all_workspace_projects": true,
+  "nootion_folder_ids": ["APPROVED_SHARED_FOLDER_ID"]
+}
+```
+
+This folder list is shared by every member of the group. Only include documents that all members may read. Set each member's exact Kaneo user ID on their Keycloak profile, then have them sign in again. Missing mappings deny personal task lookup while allowing shared Nootion reads. The Kaneo read token and project scope still control which boards can be checked. Adding users requires only a Keycloak group assignment and attribute update. When removing access immediately, revoke the user's Keycloak sessions as well as their group membership because already-issued tokens can carry old group claims until expiry.
+
+## Approved Kaneo ticket creation
+
+This pilot uses a separate Open WebUI Workspace Tool for creating tickets. Its browser confirmation keeps approval out of model-generated tool arguments, while the sidecar independently verifies the Keycloak token, editor group, and project scope. It does not expose a mutating MCP tool.
+
+1. Create the Keycloak group **RFD Ticket Editors**. Add it to `keycloak.group_access` using `"kaneo_write_group": "/RFD Ticket Editors"`. An editor also needs the RFD Assistant group. Start with one test account and one staging board.
+2. Add the following **top-level** config block. Generate a new high-entropy secret for the approval route and use a separate Kaneo API key authorized to create tickets on the pilot board. `project_columns` optionally overrides the default `to-do` column slug per board.
+
+```json
+"kaneo_writes": {
+  "approval_secret": "NEW_PRIVATE_APPROVAL_SECRET",
+  "token": "KANEO_WRITE_API_TOKEN",
+  "project_ids": ["STAGING_PROJECT_ID"],
+  "project_columns": {},
+  "audit_database": "/var/lib/rfd-mcp/audit.sqlite"
+}
+```
+
+3. Mount a private writable volume at `/var/lib/rfd-mcp`, with the directory writable by UID 10001. Keep this volume across redeploys. It stores creation status, project and task IDs, and the verified Keycloak subject. It does not store ticket descriptions or credentials. Restrict access to the volume and include it in backups.
+4. Import [the Python tool](open_webui_kaneo_create.py) as an admin-created **Workspace → Tools** entry, put the approval secret in its admin **Valves**, and restrict the tool to the same pilot editors. Attach it to the Keycloak-enabled RFD Assistant model. Keep the sidecar on the private Docker network. This tool imports trusted Python code and needs the browser's confirmation and Open WebUI's injected OAuth token.
+5. Test cancel, approve, and unauthorized project access. Verify a new ticket is returned with a Kaneo link only after approval. A timeout can leave the status uncertain. Check the board and audit record before initiating another approval. Edits, deletes, and bulk actions are outside this pilot.
+
+[Open WebUI confirmation events](https://docs.openwebui.com/reference/plugins/events-and-ui/) · [Open WebUI OAuth tool context](https://docs.openwebui.com/reference/plugins/arguments-and-valves/)
+
 ## Open WebUI is already using Keycloak SSO
 
 1. In the existing Keycloak realm, create a confidential resource client named `rfd-mcp` with Client authentication enabled. Disable Standard Flow, Direct Access Grants and Service Accounts on this resource client. Its secret is used by the sidecar for token introspection.

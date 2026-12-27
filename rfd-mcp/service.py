@@ -4,13 +4,16 @@ import asyncio
 import json
 import os
 import secrets
+import sqlite3
 from contextvars import ContextVar
+from contextlib import closing
 from collections import defaultdict, deque
 from datetime import datetime, timezone
 from time import time
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlsplit
+from uuid import UUID
 
 import httpx
 from mcp.server.fastmcp import FastMCP
@@ -18,10 +21,20 @@ from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 from starlette.datastructures import Headers
 from starlette.responses import JSONResponse
+from starlette.routing import Route
+from pydantic import BaseModel, Field, ValidationError
 
 
 grant = ContextVar("grant")
 read_only = ToolAnnotations(readOnlyHint=True, destructiveHint=False)
+
+
+class TicketRequest(BaseModel):
+    request_id: UUID
+    project_id: str = Field(min_length=1, max_length=100)
+    title: str = Field(min_length=1, max_length=200)
+    description: str = Field(default="", max_length=4000)
+    assign_to_me: bool = False
 
 
 def base_url(value):
@@ -82,6 +95,26 @@ def keycloak_subject(settings, claims):
     return subject
 
 
+def keycloak_grant(settings, user_grants, subject, claims):
+    group_access = settings.get("group_access")
+    if not group_access:
+        return user_grants.get(subject)
+    groups = claims.get("groups")
+    if not isinstance(groups, list) or group_access["group"] not in groups:
+        return None
+    kaneo_id = claims.get(group_access.get("kaneo_id_claim", "rfd_kaneo_user_id"))
+    if not isinstance(kaneo_id, str) or not kaneo_id.strip() or "@" in kaneo_id:
+        kaneo_id = ""
+    return {
+        "nootion_page_ids": group_access.get("nootion_page_ids", []),
+        "nootion_folder_ids": group_access.get("nootion_folder_ids", []),
+        "kaneo_user_id": kaneo_id,
+        "kaneo_project_ids": group_access.get("kaneo_project_ids", []),
+        "kaneo_all_workspace_projects": group_access.get("kaneo_all_workspace_projects", False),
+        "can_create_kaneo_task": bool(group_access.get("kaneo_write_group") in groups),
+    }
+
+
 def create_app(config):
     grants = config.get("grants", [])
     tokens = [entry["token"] for entry in grants]
@@ -102,7 +135,10 @@ def create_app(config):
             if not subject or subject in user_grants:
                 raise ValueError("Keycloak grants must have unique subject IDs")
             user_grants[subject] = entry
-    if not grants and not user_grants:
+        group_access = keycloak.get("group_access")
+        if group_access and (not isinstance(group_access.get("group"), str) or not group_access["group"].startswith("/")):
+            raise ValueError("Configure a full Keycloak group path")
+    if not grants and not user_grants and not (keycloak and keycloak.get("group_access")):
         raise ValueError("Configure at least one bearer or Keycloak user grant")
     nootion = config["nootion"]
     kaneo = config["kaneo"]
@@ -280,6 +316,90 @@ def create_app(config):
         return await kaneo_tasks(True)
 
     app = server.streamable_http_app()
+    writes = config.get("kaneo_writes")
+    if writes:
+        if not keycloak or not keycloak.get("group_access") or not keycloak["group_access"].get("kaneo_write_group"):
+            raise ValueError("Kaneo writes require a Keycloak editor group")
+        if len(writes.get("approval_secret", "")) < 32 or not writes.get("project_ids") or not writes.get("token"):
+            raise ValueError("Kaneo writes require a private approval secret and explicit project IDs")
+        if not writes["approval_secret"].isascii():
+            raise ValueError("Kaneo approval secret must use ASCII characters")
+        audit_path = writes["audit_database"]
+        with closing(sqlite3.connect(audit_path)) as audit, audit:
+            audit.execute(
+                "CREATE TABLE IF NOT EXISTS task_creations "
+                "(request_id TEXT PRIMARY KEY, actor TEXT, project TEXT, timestamp TEXT, outcome TEXT, task_id TEXT)"
+            )
+
+        async def create_ticket(request):
+            supplied = request.headers.get("x-rfd-approval", "")
+            actor = grant.get()
+            if (
+                not supplied.isascii()
+                or not secrets.compare_digest(supplied, writes["approval_secret"])
+                or not actor.get("can_create_kaneo_task")
+            ):
+                return JSONResponse({"error": "Ticket creation requires editor access and browser approval"}, status_code=403)
+            try:
+                ticket = TicketRequest.model_validate(await request.json())
+                if not ticket.title.strip():
+                    raise ValueError()
+            except (ValidationError, ValueError):
+                return JSONResponse({"error": "Invalid ticket details"}, status_code=400)
+            if ticket.project_id not in writes["project_ids"] or (
+                actor.get("kaneo_all_workspace_projects") is not True
+                and ticket.project_id not in actor.get("kaneo_project_ids", [])
+            ):
+                return JSONResponse({"error": "Project is outside your write scope"}, status_code=403)
+            if ticket.assign_to_me and not actor.get("kaneo_user_id"):
+                return JSONResponse({"error": "Your Kaneo account is not mapped"}, status_code=400)
+            try:
+                projects = await provider_get(
+                    kaneo_base, kaneo["token"], "/api/project", "Kaneo", {"workspaceId": kaneo["workspace_id"]},
+                )
+            except ValueError:
+                return JSONResponse({"error": "Could not verify the Kaneo workspace"}, status_code=502)
+            if not isinstance(projects, list) or not any(project.get("id") == ticket.project_id for project in projects):
+                return JSONResponse({"error": "Project is not available in the configured workspace"}, status_code=403)
+            request_id = str(ticket.request_id)
+            with closing(sqlite3.connect(audit_path)) as audit, audit:
+                inserted = audit.execute(
+                    "INSERT OR IGNORE INTO task_creations VALUES (?, ?, ?, ?, 'started', NULL)",
+                    (request_id, actor["subject"], ticket.project_id, datetime.now(timezone.utc).isoformat()),
+                ).rowcount
+            if not inserted:
+                return JSONResponse({"error": "This approval has already been used. Check Kaneo before retrying."}, status_code=409)
+            project_id = quote(ticket.project_id, safe="")
+            payload = {
+                "title": ticket.title.strip(), "description": ticket.description,
+                "status": writes.get("project_columns", {}).get(ticket.project_id, "to-do"),
+                "priority": "no-priority", "creationId": ticket.request_id.hex,
+            }
+            if ticket.assign_to_me:
+                payload["userId"] = actor["kaneo_user_id"]
+            task_id = None
+            outcome = "upstream_error"
+            try:
+                async with httpx.AsyncClient(timeout=10, follow_redirects=False) as client:
+                    response = await client.post(
+                        f"{kaneo_base}/api/task/{project_id}", json=payload,
+                        headers={"Authorization": f"Bearer {writes['token']}"},
+                    )
+                    response.raise_for_status()
+                    task_id = response.json().get("id")
+                if isinstance(task_id, str) and task_id:
+                    outcome = "created"
+            except (httpx.HTTPError, ValueError, AttributeError):
+                pass
+            with closing(sqlite3.connect(audit_path)) as audit, audit:
+                audit.execute("UPDATE task_creations SET outcome=?, task_id=? WHERE request_id=?", (outcome, task_id, request_id))
+            if outcome != "created":
+                return JSONResponse({"error": "Creation could not be verified. Check Kaneo before retrying."}, status_code=502)
+            workspace = quote(kaneo["workspace_id"], safe="")
+            link = f"{kaneo_base}/dashboard/workspace/{workspace}/project/{project_id}/board?taskId={quote(task_id, safe='')}"
+            return JSONResponse(resource("Kaneo", task_id, payload["title"], link), status_code=201)
+
+        app.routes.append(Route("/approved/kaneo/tasks", create_ticket, methods=["POST"]))
 
     async def authenticate(scope, receive, send):
         if scope["type"] != "http":
@@ -288,7 +408,7 @@ def create_app(config):
         if scheme.lower() == "bearer" and token.isascii():
             for entry in grants:
                 if secrets.compare_digest(entry["token"], token):
-                    identity = grant.set(entry)
+                    identity = grant.set({**entry, "can_create_kaneo_task": False})
                     try:
                         return await app(scope, receive, send)
                     finally:
@@ -297,10 +417,10 @@ def create_app(config):
                 claims = await introspect_keycloak(keycloak, token)
                 subject = keycloak_subject(keycloak, claims)
                 if subject:
-                    entry = user_grants.get(subject)
+                    entry = keycloak_grant(keycloak, user_grants, subject, claims)
                     if entry is None:
                         return await JSONResponse({"error": "No RFD tool access for this account"}, status_code=403)(scope, receive, send)
-                    identity = grant.set(entry)
+                    identity = grant.set({**entry, "subject": subject})
                     try:
                         return await app(scope, receive, send)
                     finally:
