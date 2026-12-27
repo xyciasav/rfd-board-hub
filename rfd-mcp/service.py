@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 import os
 import secrets
 import sqlite3
@@ -26,6 +27,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 
 grant = ContextVar("grant")
+logger = logging.getLogger("uvicorn.error")
 read_only = ToolAnnotations(readOnlyHint=True, destructiveHint=False)
 
 
@@ -71,7 +73,11 @@ async def introspect_keycloak(settings, token):
             )
         response.raise_for_status()
         claims = response.json()
-    except (httpx.HTTPError, ValueError):
+    except httpx.HTTPStatusError as error:
+        logger.warning("Keycloak introspection returned HTTP %s", error.response.status_code)
+        return None
+    except (httpx.HTTPError, ValueError) as error:
+        logger.warning("Keycloak introspection failed (%s)", type(error).__name__)
         return None
     return claims if isinstance(claims, dict) else None
 
@@ -419,12 +425,21 @@ def create_app(config):
                 if subject:
                     entry = keycloak_grant(keycloak, user_grants, subject, claims)
                     if entry is None:
+                        logger.warning("RFD MCP access denied: no matching Keycloak grant or required group")
                         return await JSONResponse({"error": "No RFD tool access for this account"}, status_code=403)(scope, receive, send)
                     identity = grant.set({**entry, "subject": subject})
                     try:
                         return await app(scope, receive, send)
                     finally:
                         grant.reset(identity)
+                if claims and claims.get("active") is True:
+                    logger.warning("RFD MCP token rejected: active token failed issuer, audience, client, type, expiry or subject checks")
+                elif claims:
+                    logger.warning("RFD MCP token rejected: Keycloak did not mark token active")
+            elif scheme.lower() == "bearer" and token:
+                logger.warning("RFD MCP token rejected: %s", "token is not an accepted Keycloak JWT" if keycloak else "Keycloak is not configured")
+        elif not token:
+            logger.warning("RFD MCP request rejected: no bearer token received")
         response = JSONResponse({"error": "Unauthorized"}, status_code=401, headers={"WWW-Authenticate": "Bearer"})
         return await response(scope, receive, send)
 
