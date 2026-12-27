@@ -1,6 +1,8 @@
 # RFD MCP read pilot
 
-This sidecar exposes `search_nootion_documents`, `get_nootion_document`, `list_my_kaneo_tasks`, and `list_my_pending_kaneo_followups` over Streamable HTTP. It uses the same upstream API routes and board shape as the Hub. It does not import the Hub database or edit either provider. Nootion search covers explicitly approved page IDs, including any child pages you list separately.
+This sidecar exposes `search_nootion_documents`, `get_nootion_document`, `list_my_kaneo_tasks`, and `list_my_pending_kaneo_followups` over Streamable HTTP. It uses the Hub's provider content and board routes. It does not import the Hub database or edit either provider.
+
+Use `nootion_page_ids` for individual pages and `nootion_folder_ids` for a folder page and its nested pages. To expand an existing grant, move the root ID from the first list to the second. The token needs read access to the folder's workspace page listing and each readable document. The connector resolves descendants from live parent IDs, ignores ordinary links and does not enumerate database rows. Search returns 25 scanned pages per batch. Use `next_offset` to search the remainder. [Nootion API](https://github.com/btronquo/Nootion/blob/main/docs/API.md)
 
 ## Gateway stack
 
@@ -10,7 +12,7 @@ This sidecar exposes `search_nootion_documents`, `get_nootion_document`, `list_m
 
 ## Access boundary
 
-The bearer token identifies the configured grant. Open WebUI user identity and Keycloak are not forwarded or verified in this pilot. Create a connection visible only to its mapped user for any grant that includes Kaneo task access. If your installed Open WebUI cannot restrict that connection to one user, use a single-user test instance for tasks. Never attach a primary account's task grant to a team-visible model or tool connection. A team connection can omit `kaneo_user_id` and share only Nootion pages already authorized for the entire team. The server rejects unlisted page and project IDs, including when a document links to a different page. Tool output is untrusted source material.
+The bearer token identifies the configured grant. Open WebUI user identity and Keycloak are not forwarded or verified in this pilot. Create a connection visible only to its mapped user for any grant that includes Kaneo task access. If your installed Open WebUI cannot restrict that connection to one user, use a single-user test instance for tasks. Never attach a primary account's task grant to a team-visible model or tool connection. A team connection can omit `kaneo_user_id` and share only Nootion pages already authorized for the entire team. The server rejects pages outside the granted page and folder scope and rejects tasks from unlisted projects. Tool output is untrusted source material.
 
 ## Verify and maintain
 

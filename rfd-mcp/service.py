@@ -1,9 +1,11 @@
 """Read-only RFD connectors for Open WebUI."""
 
+import asyncio
 import json
 import os
 import secrets
 from contextvars import ContextVar
+from collections import defaultdict, deque
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -65,9 +67,41 @@ def create_app(config):
         ),
     )
 
+    async def nootion_scope():
+        access = grant.get()
+        allowed = dict.fromkeys(access.get("nootion_page_ids", []))
+        workspaces = {}
+        for root in dict.fromkeys(access.get("nootion_folder_ids", [])):
+            metadata = await provider_get(
+                nootion_base, nootion["token"], f"/api/pages/{quote(root, safe='')}", "Nootion"
+            )
+            workspace_id = (metadata.get("page") or {}).get("workspaceId")
+            if not workspace_id:
+                raise ValueError("Nootion did not identify the approved folder's workspace")
+            if workspace_id not in workspaces:
+                listing = await provider_get(
+                    nootion_base, nootion["token"],
+                    f"/api/workspaces/{quote(workspace_id, safe='')}/pages", "Nootion",
+                )
+                if not isinstance(listing.get("pages"), list):
+                    raise ValueError("Nootion did not return a readable folder hierarchy")
+                children = defaultdict(list)
+                for page in listing["pages"]:
+                    if page.get("id") and page.get("parentId"):
+                        children[page["parentId"]].append(page["id"])
+                workspaces[workspace_id] = children
+            children = workspaces[workspace_id]
+            pending, visited = deque([root]), set()
+            while pending:
+                page_id = pending.popleft()
+                if page_id in visited:
+                    continue
+                visited.add(page_id)
+                allowed[page_id] = None
+                pending.extend(children.get(page_id, ()))
+        return list(allowed)
+
     async def nootion_page(page_id):
-        if page_id not in grant.get().get("nootion_page_ids", []):
-            raise ValueError("Document unavailable for this connection")
         safe_id = quote(page_id, safe="")
         data = await provider_get(nootion_base, nootion["token"], f"/api/pages/{safe_id}/content", "Nootion")
         return {
@@ -77,16 +111,27 @@ def create_app(config):
         }
 
     @server.tool(annotations=read_only, structured_output=True)
-    async def search_nootion_documents(query: str) -> dict[str, Any]:
-        """Find documents by title or body within the pages approved for this connection."""
+    async def search_nootion_documents(query: str, offset: int = 0) -> dict[str, Any]:
+        """Search approved Nootion pages and folder descendants by title or text. If next_offset is present, use it to search more pages."""
         query = query.strip().casefold()
         if not query or len(query) > 200:
             raise ValueError("Enter a search term up to 200 characters")
-        matches, unavailable = [], 0
-        for page_id in dict.fromkeys(grant.get().get("nootion_page_ids", [])):
+        if offset < 0:
+            raise ValueError("Search offset must be zero or greater")
+        allowed = await nootion_scope()
+        selected = allowed[offset:offset + 25]
+        limiter = asyncio.Semaphore(6)
+
+        async def read(page_id):
             try:
-                page = await nootion_page(page_id)
+                async with limiter:
+                    return await nootion_page(page_id)
             except ValueError:
+                return None
+
+        matches, unavailable = [], 0
+        for page in await asyncio.gather(*(read(page_id) for page_id in selected)):
+            if page is None:
                 unavailable += 1
                 continue
             markdown = page.pop("markdown")
@@ -94,11 +139,18 @@ def create_app(config):
             if position >= 0 or query in page["title"].casefold():
                 page["excerpt"] = markdown[max(0, position - 70):max(0, position - 70) + 240]
                 matches.append(page)
-        return {"items": matches[:20], "truncated": len(matches) > 20, "unavailable_pages": unavailable}
+        next_offset = offset + len(selected)
+        return {
+            "items": matches, "unavailable_pages": unavailable, "scoped_pages": len(allowed),
+            "next_offset": next_offset if next_offset < len(allowed) else None,
+        }
 
     @server.tool(annotations=read_only, structured_output=True)
     async def get_nootion_document(page_id: str) -> dict[str, Any]:
-        """Read the Markdown and source link for an approved Nootion document ID."""
+        """Read the Markdown and source link for a Nootion page in the approved scope."""
+        access = grant.get()
+        if page_id not in access.get("nootion_page_ids", []) and page_id not in await nootion_scope():
+            raise ValueError("Document unavailable for this connection")
         page = await nootion_page(page_id)
         page["truncated"] = len(page["markdown"]) > 24000
         page["markdown"] = page["markdown"][:24000]
