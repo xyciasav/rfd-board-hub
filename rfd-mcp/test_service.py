@@ -1,4 +1,5 @@
 import unittest
+from time import time
 from unittest.mock import patch
 
 from starlette.testclient import TestClient
@@ -89,6 +90,61 @@ class ReadToolsTest(unittest.TestCase):
             config["grants"][0]["kaneo_all_workspace_projects"] = True
             tasks = call("list_my_kaneo_tasks")["structuredContent"]["items"]
             self.assertEqual({task["id"] for task in tasks}, {"mine", "also-mine", "other-project"})
+
+    def test_keycloak_subject_scopes(self):
+        issuer = "https://sso.example/realms/rfd"
+        config = {
+            "allowed_hosts": ["testserver"],
+            "nootion": {"url": "https://docs.example", "token": "test"},
+            "kaneo": {"url": "https://tasks.example", "token": "test", "workspace_id": "work"},
+            "keycloak": {
+                "issuer": issuer, "client_id": "rfd-mcp", "client_secret": "test",
+                "audience": "rfd-mcp", "authorized_party": "open-webui",
+                "grants": [
+                    {"subject": "person-a", "nootion_page_ids": ["page-a"]},
+                    {"subject": "person-b", "nootion_page_ids": ["page-b"]},
+                ],
+            },
+        }
+
+        async def introspection(settings, token):
+            claims = {
+                "active": True, "iss": issuer, "aud": ["rfd-mcp"], "azp": "open-webui",
+                "typ": "Bearer", "exp": int(time()) + 300, "sub": "person-a",
+            }
+            variants = {
+                "b": {"sub": "person-b"}, "unmapped": {"sub": "unknown"},
+                "wrong-audience": {"aud": ["account"]}, "wrong-issuer": {"iss": "https://other.example"},
+                "wrong-client": {"azp": "other-client"}, "refresh": {"typ": "Refresh"},
+                "expired": {"exp": 1}, "inactive": {"active": False},
+            }
+            return {**claims, **variants.get(token.split(".")[1], {})}
+
+        async def upstream(base, token, path, provider):
+            self.assertEqual(path, "/api/pages/page-a/content")
+            return {"title": "Page A", "markdown": "Authorized"}
+
+        with (
+            patch("service.introspect_keycloak", introspection),
+            patch("service.provider_get", upstream),
+            TestClient(create_app(config)) as client,
+        ):
+            def get_page(token):
+                return client.post(
+                    "/mcp", headers={
+                        "Authorization": f"Bearer test.{token}.test", "Accept": "application/json, text/event-stream",
+                    }, json={
+                        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                        "params": {"name": "get_nootion_document", "arguments": {"page_id": "page-a"}},
+                    },
+                )
+
+            self.assertEqual(get_page("a").json()["result"]["structuredContent"]["title"], "Page A")
+            self.assertTrue(get_page("b").json()["result"]["isError"])
+            self.assertEqual(get_page("unmapped").status_code, 403)
+            for invalid in ("wrong-audience", "wrong-issuer", "wrong-client", "refresh", "expired", "inactive"):
+                with self.subTest(invalid=invalid):
+                    self.assertEqual(get_page(invalid).status_code, 401)
 
 
 if __name__ == "__main__":

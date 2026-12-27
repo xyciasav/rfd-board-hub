@@ -7,6 +7,7 @@ import secrets
 from contextvars import ContextVar
 from collections import defaultdict, deque
 from datetime import datetime, timezone
+from time import time
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlsplit
@@ -47,11 +48,62 @@ async def provider_get(base, token, path, provider, params=None):
         raise ValueError(f"{provider} did not return readable data. Check service access and configuration.") from None
 
 
+async def introspect_keycloak(settings, token):
+    try:
+        async with httpx.AsyncClient(timeout=5, follow_redirects=False) as client:
+            response = await client.post(
+                settings["issuer"] + "/protocol/openid-connect/token/introspect",
+                auth=(settings["client_id"], settings["client_secret"]),
+                data={"token": token, "token_type_hint": "access_token"},
+            )
+        response.raise_for_status()
+        claims = response.json()
+    except (httpx.HTTPError, ValueError):
+        return None
+    return claims if isinstance(claims, dict) else None
+
+
+def keycloak_subject(settings, claims):
+    if not claims or claims.get("active") is not True or claims.get("iss") != settings["issuer"]:
+        return None
+    audiences = claims.get("aud")
+    if isinstance(audiences, str):
+        audiences = [audiences]
+    expires = claims.get("exp")
+    subject = claims.get("sub")
+    if (
+        not isinstance(audiences, list) or settings["audience"] not in audiences
+        or claims.get("azp") != settings["authorized_party"]
+        or claims.get("typ") != "Bearer"
+        or type(expires) is not int or expires <= time()
+        or not isinstance(subject, str) or not subject
+    ):
+        return None
+    return subject
+
+
 def create_app(config):
-    grants = config["grants"]
+    grants = config.get("grants", [])
     tokens = [entry["token"] for entry in grants]
-    if not tokens or any(not token.isascii() or len(token) < 32 for token in tokens) or len(set(tokens)) != len(tokens):
+    if any(not token.isascii() or len(token) < 32 for token in tokens) or len(set(tokens)) != len(tokens):
         raise ValueError("Configure unique, random bearer tokens of at least 32 ASCII characters")
+    keycloak = config.get("keycloak")
+    user_grants = {}
+    if keycloak:
+        issuer = base_url(keycloak["issuer"])
+        if not issuer.startswith("https://"):
+            raise ValueError("The Keycloak issuer must use HTTPS")
+        keycloak = {**keycloak, "issuer": issuer}
+        for field in ("client_id", "client_secret", "audience", "authorized_party"):
+            if not keycloak.get(field):
+                raise ValueError(f"Configure Keycloak {field}")
+        for entry in keycloak.get("grants", []):
+            subject = entry["subject"]
+            if not subject or subject in user_grants:
+                raise ValueError("Keycloak grants must have unique subject IDs")
+            user_grants[subject] = entry
+    if not grants and not user_grants:
+        raise ValueError("Configure at least one bearer or Keycloak user grant")
     nootion = config["nootion"]
     kaneo = config["kaneo"]
     nootion_base = base_url(nootion["url"])
@@ -161,6 +213,8 @@ def create_app(config):
         assignee = access.get("kaneo_user_id")
         if not assignee:
             raise ValueError("This connection has no Kaneo account mapping")
+        if "@" in assignee:
+            raise ValueError("Set the Kaneo account mapping to the task's assignee ID instead of an email address")
         workspace = kaneo["workspace_id"]
         projects = await provider_get(kaneo_base, kaneo["token"], "/api/project", "Kaneo", {"workspaceId": workspace})
         if not isinstance(projects, list):
@@ -234,6 +288,18 @@ def create_app(config):
         if scheme.lower() == "bearer" and token.isascii():
             for entry in grants:
                 if secrets.compare_digest(entry["token"], token):
+                    identity = grant.set(entry)
+                    try:
+                        return await app(scope, receive, send)
+                    finally:
+                        grant.reset(identity)
+            if keycloak and token.count(".") == 2 and len(token) <= 16384:
+                claims = await introspect_keycloak(keycloak, token)
+                subject = keycloak_subject(keycloak, claims)
+                if subject:
+                    entry = user_grants.get(subject)
+                    if entry is None:
+                        return await JSONResponse({"error": "No RFD tool access for this account"}, status_code=403)(scope, receive, send)
                     identity = grant.set(entry)
                     try:
                         return await app(scope, receive, send)

@@ -12,6 +12,8 @@ Use `nootion_page_ids` for individual pages and `nootion_folder_ids` for a folde
 
 ## Access boundary
 
+For per-user sign-in, see [Keycloak sign-in for RFD tools](KEYCLOAK.md). The access notes below apply when using the original static bearer pilot.
+
 Set `kaneo_all_workspace_projects` to `true` inside an individual grant to include every project returned by the Kaneo API for the configured workspace. This also includes newly added projects visible to the API token. Both task tools still filter by the grant's exact `kaneo_user_id`. Omit the option or set it to `false` to use the explicit `kaneo_project_ids` list.
 
 The bearer token identifies the configured grant. Open WebUI user identity and Keycloak are not forwarded or verified in this pilot. Create a connection visible only to its mapped user for any grant that includes Kaneo task access. If your installed Open WebUI cannot restrict that connection to one user, use a single-user test instance for tasks. Never attach a primary account's task grant to a team-visible model or tool connection. A team connection can omit `kaneo_user_id` and share only Nootion pages already authorized for the entire team. The server rejects pages outside the granted page and folder scope and rejects tasks from unlisted projects. Tool output is untrusted source material.
