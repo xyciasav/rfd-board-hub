@@ -1,4 +1,4 @@
-import {createWebsiteIntake} from './website-intake.js';
+import {createWebsiteIntake,createSignupTicketWorker} from './website-intake.js';
 import {createWebsiteContent} from './website-content.js';
 import {createVolunteerPortal} from './volunteer-portal.js';
 import {createTreasurerReport} from './finance-report.js';
@@ -25,7 +25,12 @@ db.marketingAssets=Array.isArray(db.marketingAssets)?db.marketingAssets:[];
 db.generatedPdfs=Array.isArray(db.generatedPdfs)?db.generatedPdfs:[];for(const item of db.generatedPdfs)pdfJobs.set(item.id,item);
 db.reimbursements=Array.isArray(db.reimbursements)?db.reimbursements:[];db.budgets=Array.isArray(db.budgets)?db.budgets:[];db.meetings=Array.isArray(db.meetings)?db.meetings:[];db.boardDocuments=Array.isArray(db.boardDocuments)?db.boardDocuments:[];db.letterTemplates=Array.isArray(db.letterTemplates)?db.letterTemplates:[];db.lobbying=Array.isArray(db.lobbying)?db.lobbying:[];db.lobbyingAnnual=db.lobbyingAnnual&&typeof db.lobbyingAnnual==='object'&&!Array.isArray(db.lobbyingAnnual)?db.lobbyingAnnual:{};db.volunteers=Array.isArray(db.volunteers)?db.volunteers:[];db.grants=Array.isArray(db.grants)?db.grants:[];db.programs=Array.isArray(db.programs)?db.programs:[];db.signups=Array.isArray(db.signups)?db.signups:[];
 async function load(){await mkdir(DATA,{recursive:true});if(!existsSync(DB)){await writeFile(DB,JSON.stringify(seed,null,2));return structuredClone(seed)}try{return {...structuredClone(seed),...JSON.parse(await readFile(DB,'utf8'))}}catch{return structuredClone(seed)}}
-async function save(){await writeFile(DB,JSON.stringify(db,null,2))}
+let saveQueue=Promise.resolve();
+function save(){
+ const pending=saveQueue.then(()=>writeFile(DB,JSON.stringify(db,null,2)));
+ saveQueue=pending.catch(()=>{});
+ return pending;
+}
 const json=(res,status,data)=>{res.writeHead(status,{'content-type':'application/json; charset=utf-8','cache-control':'no-store'});res.end(JSON.stringify(data))};
 const cookies=req=>Object.fromEntries((req.headers.cookie||'').split(';').filter(Boolean).map(x=>x.trim().split('=').map(decodeURIComponent)));
 const session=req=>{const sid=cookies(req).rfd_session,value=sessions.get(sid);if(value?.expiresAt&&value.expiresAt<Date.now()){sessions.delete(sid);return null}return value};
@@ -140,7 +145,15 @@ async function generateDonationPdf(base,payload,letter){const response=await fet
 const pdfPageCount=bytes=>(bytes.toString('latin1').match(/\/Type\s*\/Page\b/g)||[]).length||1;
 async function volunteerPdf(item,user){const base=String(process.env.PDF_GENERATOR_URL||'').replace(/\/$/,''),hours=(Number(item.minutes||0)/60).toFixed(2).replace(/\.00$/,''),signer=clean(item.verifiedBy||user.name),letter=`To whom it may concern,\n\nThis letter verifies that ${clean(item.name)} completed ${hours} volunteer hours supporting Rage for Democracy.\n\nService: ${clean(item.activity)}\nDate: ${clean(item.date)}${item.organization?`\nCrediting organization: ${clean(item.organization)}`:''}${item.notes?`\n\n${clean(item.notes)}`:''}\n\nSincerely,\n${signer}\nRage for Democracy`;const bytes=await generateDonationPdf(base,{businessName:item.name,purpose:'Volunteer Service Verification',eventName:item.organization||'Rage for Democracy',eventDate:item.date,signerName:signer},letter);await mkdir(join(DATA,'volunteer-pdfs'),{recursive:true});item.verificationStored=`${item.id}.pdf`;await writeFile(join(DATA,'volunteer-pdfs',item.verificationStored),bytes);item.verificationUpdatedAt=new Date().toISOString();await save();return bytes}
 async function runPdfJob(job,payload){const base=String(process.env.PDF_GENERATOR_URL||'').replace(/\/$/,'');try{job.status='writing';job.progress=15;let letter=await draftDonationLetter(payload);job.status='generating';job.progress=55;let bytes=await generateDonationPdf(base,payload,letter);if(pdfPageCount(bytes)>1){job.status='writing';job.progress=68;letter=await draftDonationLetter(payload,160);job.status='generating';job.progress=78;bytes=await generateDonationPdf(base,payload,letter)}job.progress=90;if(pdfPageCount(bytes)>1)throw Error('The letter could not be fitted onto one page. Shorten the details and try again.');const dir=join(DATA,'generated-pdfs'),stored=`${job.id}.pdf`;await mkdir(dir,{recursive:true});await writeFile(join(dir,stored),bytes);Object.assign(job,{stored,name:`${clean(payload.businessName).replace(/[^a-z0-9 _-]/gi,'')||'donation-letter'}.pdf`,businessName:clean(payload.businessName),purpose:clean(payload.purpose),recipientEmail:clean(payload.recipientEmail),signerName:clean(payload.signerName),status:'ready',progress:100,completedAt:new Date().toISOString(),size:bytes.length,pages:1});db.generatedPdfs.unshift(job);db.generatedPdfs=db.generatedPdfs.slice(0,50);await save()}catch(error){job.status='failed';job.error=error.cause?.code?`Could not reach PDF generator at ${base} (${error.cause.code})`:error.message==='fetch failed'?`Could not reach PDF generator at ${base}`:error.message;job.progress=100}}
-const websiteIntake=createWebsiteIntake({db,save,audit,sendWelcome:sendSignupWelcome});
+const queueSignupTickets=process.env.WEBSITE_SIGNUP_KANEO_ENABLED==='true';
+const runSignupTickets=createSignupTicketWorker({db,save,settings:()=>({
+ url:db.integrations.kaneo.url,token:process.env.WEBSITE_SIGNUP_KANEO_TOKEN,
+ projectId:process.env.WEBSITE_SIGNUP_KANEO_PROJECT_ID,assigneeId:process.env.WEBSITE_SIGNUP_KANEO_ASSIGNEE_ID,
+ column:process.env.WEBSITE_SIGNUP_KANEO_COLUMN||'to-do',
+})});
+const kickSignupTickets=()=>{void runSignupTickets().catch(()=>console.warn('Could not process website signup tickets; check Kaneo settings.'));};
+if(queueSignupTickets&&process.env.NODE_ENV!=='test')setInterval(kickSignupTickets,60000).unref();
+const websiteIntake=createWebsiteIntake({db,save,audit,sendWelcome:sendSignupWelcome,queueSignupTickets,kickSignupTickets});
 const websiteContent=createWebsiteContent({db,save,audit,dataDir:DATA,sendEmail});
 if(reconcilePrograms(db))await save();
 const volunteerPortal=createVolunteerPortal({db,save,audit,sendEmail});
