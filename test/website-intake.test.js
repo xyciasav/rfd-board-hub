@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createWebsiteIntake} from '../website-intake.js';
+import {createWebsiteIntake,createSignupTicketWorker} from '../website-intake.js';
 
 const token='a-secure-website-intake-token-123456';
 function request(body,{method='POST',authorization=`Bearer ${token}`,origin='https://ragefordemocracy.com'}={}){
@@ -8,6 +8,42 @@ function request(body,{method='POST',authorization=`Bearer ${token}`,origin='htt
 }
 function response(){return {status:0,headers:{},payload:'',writeHead(status,headers){this.status=status;this.headers=headers;},end(payload=''){this.payload=payload;}};}
 const valid={firstName:'Jane',lastName:'Member',email:'JANE@example.com',phone:'925-555-0100',postalCode:'94513',volunteer:true,updates:true,consent:true,interests:'Civic education'};
+
+test('website queues one ticket for a new email opt-in, only after saving',async()=>{
+  const db={signups:[]},events=[];
+  const handler=createWebsiteIntake({db,token,audit:()=>{},queueSignupTickets:true,
+    save:async()=>events.push('save'),kickSignupTickets:()=>events.push('kick')});
+  await handler(request(valid),response());
+  await handler(request(valid),response());
+  await handler(request({...valid,email:'volunteer@example.com',updates:false}),response());
+  assert.deepEqual(events,['save','kick','save','save']);
+  assert.ok(db.signups.find(x=>x.email==='jane@example.com').substackTicket.queuedAt);
+  assert.equal(db.signups.find(x=>x.email==='volunteer@example.com').substackTicket,undefined);
+});
+
+test('signup ticket worker retries a pending job and skips a completed one',async()=>{
+  const job={queuedAt:'2026-12-30T00:00:00Z'};
+  const db={signups:[{...valid,id:'signup-1',substackTicket:job}]};
+  const calls=[];
+  const run=createSignupTicketWorker({db,save:async()=>{},warn:()=>{},
+    settings:()=>({url:'https://kaneo.example/api/',token:'test',projectId:'marketing',assigneeId:'mike-id'}),
+    fetchImpl:async(url,opts)=>{
+      assert.equal(url.href,'https://kaneo.example/api/task/marketing');
+      calls.push(JSON.parse(opts.body));
+      return calls.length===1?new Response('',{status:503}):Response.json({id:'task-1'});
+    }});
+  await run();
+  assert.equal(job.taskId,undefined);
+  await Promise.all([run(),run()]);
+  await run();
+  assert.equal(job.taskId,'task-1');
+  assert.equal(calls.length,2);
+  assert.equal(calls[0].creationId,calls[1].creationId);
+  assert.equal(calls[1].userId,'mike-id');
+  assert.equal(calls[1].status,'to-do');
+  assert.match(calls[1].description,/JANE@example.com/);
+  assert.doesNotMatch(calls[1].description,/925-555|94513|Civic education/);
+});
 
 test('website intake creates and then updates one contact per email',async()=>{
   const db={signups:[]},actions=[],handler=createWebsiteIntake({db,token,save:async()=>{},audit:(...args)=>actions.push(args)});

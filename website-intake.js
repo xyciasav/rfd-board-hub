@@ -1,6 +1,43 @@
 import { timingSafeEqual, createHash, randomBytes } from 'node:crypto';
 
-export function createWebsiteIntake({db,save,audit,sendWelcome=async()=>{},token=process.env.WEBSITE_SIGNUP_TOKEN,allowedOrigins=process.env.WEBSITE_SIGNUP_ORIGINS||'https://ragefordemocracy.com,https://www.ragefordemocracy.com'}) {
+export function createSignupTicketWorker({db,save,settings,fetchImpl=fetch,warn=console.warn}){
+  let running;
+  function run(){
+    if(running)return running;
+    running=drain().finally(()=>{running=undefined;});
+    return running;
+  }
+  async function drain(){
+    const {url,token,projectId,assigneeId,column='to-do'}=settings();
+    if(!url||!token||!projectId||!assigneeId)return;
+    const endpoint=new URL(url);
+    if(!['https:','http:'].includes(endpoint.protocol)||endpoint.username||endpoint.password||endpoint.search||endpoint.hash)throw Error('Invalid Kaneo URL for signup tickets');
+    endpoint.pathname=endpoint.pathname.replace(/\/$/,'').replace(/\/api$/,'')+'/api/task/'+encodeURIComponent(projectId);
+    for(const item of db.signups.slice().reverse()){
+      const job=item.substackTicket;
+      if(!job||job.taskId||!item.updates||!item.consent)continue;
+      try{
+        const creationId=createHash('sha256').update('rfd-substack-signup:'+item.id).digest('hex').slice(0,32);
+        const name=[item.firstName,item.lastName].join(' ').replace(/\s+/g,' ').trim();
+        const response=await fetchImpl(endpoint,{
+          method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),
+          headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+          body:JSON.stringify({title:('Add to Substack — '+name).slice(0,200),
+            description:'Newsletter email: '+item.email+'\nOpted into RFD email updates via the website on '+job.queuedAt.slice(0,10)+'.',
+            status:column,priority:'no-priority',userId:assigneeId,creationId}),
+        });
+        if(!response.ok){warn('Signup ticket pending: Kaneo HTTP '+response.status);break;}
+        const task=await response.json();
+        if(typeof task?.id!=='string'||!task.id)throw Error('Unverified Kaneo response');
+        job.taskId=task.id;
+        await save();
+      }catch{warn('Signup ticket could not be verified or saved. Check Kaneo.');break;}
+    }
+  }
+  return run;
+}
+
+export function createWebsiteIntake({db,save,audit,sendWelcome=async()=>{},queueSignupTickets=false,kickSignupTickets=()=>{},token=process.env.WEBSITE_SIGNUP_TOKEN,allowedOrigins=process.env.WEBSITE_SIGNUP_ORIGINS||'https://ragefordemocracy.com,https://www.ragefordemocracy.com'}) {
   let queue=Promise.resolve();
   const origins=new Set(String(allowedOrigins).split(',').map(x=>x.trim()).filter(Boolean));
   return async function websiteIntake(req,res) {
@@ -33,11 +70,13 @@ export function createWebsiteIntake({db,save,audit,sendWelcome=async()=>{},token
         const fields={firstName,lastName,email,phone,postalCode,interests,volunteer:b.volunteer===true,updates:b.updates===true,consent:b.updates===true,contactConsent:true,consentAt,source:'website',capturedBy:'RFD website',donate,donationType};
         let old;
         if(existing){old={...existing};Object.assign(existing,fields);}
-        else db.signups.unshift({...fields,id:randomBytes(8).toString('hex'),createdAt:consentAt});
+        else db.signups.unshift({...fields,id:randomBytes(8).toString('hex'),createdAt:consentAt,
+          ...(queueSignupTickets&&fields.updates?{substackTicket:{queuedAt:consentAt}}:{})});
         try{audit({name:'RFD website'},existing?'website signup updated':'website signup added',`${firstName} ${lastName}`);await save();}catch(error){if(existing)Object.assign(existing,old);else db.signups.shift();throw error;}
         return !existing;
       });
       queue=operation.catch(()=>{});const created=await operation;
+      if(created&&queueSignupTickets&&b.updates===true)kickSignupTickets();
       let emailWarning='';
       if(created){try{await sendWelcome(db.signups.find(x=>String(x.email||'').toLowerCase()===email));}catch(error){emailWarning=error.message||'Welcome email could not be sent.';}}
       return reply(created?201:200,{ok:true,created,emailWarning,donations:b.donate===true?db.integrations?.donations||{}:{}});
